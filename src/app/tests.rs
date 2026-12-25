@@ -519,6 +519,7 @@ fn jobs_route_to_the_worker_lane_that_owns_them() {
         base: None,
         target: "HEAD".into(),
         file: "f".into(),
+        old_file: None,
         three_dot: false,
         ignore_whitespace: false,
         full: false,
@@ -2065,7 +2066,14 @@ fn test_mouse_scroll_diff() {
         three_dot: false,
         files: vec![],
         file_idx: 0,
-        lines: vec![],
+        lines: (1..=10)
+            .map(|n| DiffLine {
+                kind: DiffRowKind::Context,
+                text: format!(" {n}"),
+                old_no: Some(n),
+                new_no: Some(n),
+            })
+            .collect(),
         hunks: vec![],
         hunk_idx: 0,
         scroll: 0,
@@ -2368,10 +2376,10 @@ mod activity_lifecycle {
         assert_eq!(app.busy_count(), 0);
     }
 
-    /// A pull that fails still finished. Reporting the error and leaving the
-    /// row spinning would be the worst of both.
+    /// A pull that fails still finished, but may have left conflicts behind:
+    /// it hands over to the row reload exactly as a successful one does.
     #[test]
-    fn a_failed_pull_also_clears_its_marker() {
+    fn a_failed_pull_also_hands_over_to_the_row_reload() {
         let mut app = app_with_repos(2);
         app.busy.insert(0, Activity::Pull);
         app.apply_msg_for_test(Msg::OpDone {
@@ -2379,7 +2387,7 @@ mod activity_lifecycle {
             text: "remote unreachable".to_string(),
             repo_index: Some(0),
         });
-        assert_eq!(app.activity(0), None);
+        assert_eq!(app.activity(0), Some(Activity::Refresh));
         assert!(app.error.is_some());
     }
 
@@ -2425,7 +2433,8 @@ mod activity_lifecycle {
                 repo_index: Some(0),
             });
         }
-        assert_eq!(app.busy_count(), 0);
+        // Just the one row reload, however many completions arrived.
+        assert_eq!(app.busy_count(), 1);
     }
 
     #[test]
@@ -2434,16 +2443,15 @@ mod activity_lifecycle {
         for i in 0..3 {
             app.busy.insert(i, Activity::Fetch);
         }
-        // Failed, so it does not hand over to a reload and simply stops.
         app.apply_msg_for_test(Msg::OpDone {
             ok: false,
             text: "remote unreachable".to_string(),
             repo_index: Some(1),
         });
         assert_eq!(app.activity(0), Some(Activity::Fetch));
-        assert_eq!(app.activity(1), None);
+        assert_eq!(app.activity(1), Some(Activity::Refresh));
         assert_eq!(app.activity(2), Some(Activity::Fetch));
-        assert_eq!(app.busy_count(), 2);
+        assert_eq!(app.busy_count(), 3);
     }
 
     /// Reproduction: three repositories, press `r`, then delete one before
@@ -2864,4 +2872,266 @@ fn auto_refresh_waits_for_the_refresh_already_running() {
     app.expire_auto_refresh_for_test();
     app.maybe_auto_refresh();
     assert!(app.home_generation() > before);
+}
+
+fn empty_snapshot() -> RepoSnapshot {
+    RepoSnapshot {
+        summary: Default::default(),
+        commits: vec![],
+        commits_err: None,
+        branches: vec![],
+        branches_err: None,
+        tags: vec![],
+        tags_err: None,
+        stashes: vec![],
+        stashes_err: None,
+        working_files: vec![],
+        working_err: None,
+        contributors: vec![],
+        contributors_err: None,
+        worktrees: vec![],
+        worktrees_err: None,
+    }
+}
+
+/// Leaving a repository before its load finished stranded `repo_loading`, so
+/// Home span "1 job running" (and said "analyzing") until another repository
+/// was opened.
+#[test]
+fn a_repo_load_that_lands_after_leaving_stops_the_spinner() {
+    let mut app = App::new();
+    app.repos = vec![repo("a", "/nonexistent/gdt-a")];
+    app.busy.clear();
+    assert!(app.open_repo_state(0));
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(app.screen, Screen::Home);
+
+    app.apply_msg_for_test(Msg::RepoLoaded {
+        index: 0,
+        data: Box::new(Ok(empty_snapshot())),
+    });
+    assert!(!app.repo_loading);
+    assert!(app.status.is_empty(), "{}", app.status);
+    assert!(app.repo_data.is_none());
+}
+
+/// Dropping the last stash left the cursor one past the end of the list, and
+/// Enter/`a`/`d` then silently did nothing.
+#[test]
+fn a_shrunken_repo_list_keeps_a_valid_selection() {
+    let mut app = App::new();
+    app.repos = vec![repo("a", "/nonexistent/gdt-a")];
+    app.repo_index = Some(0);
+    app.screen = Screen::Repo;
+    app.repo_tab = RepoTab::Tags;
+    app.list_selected = 2;
+    let mut snap = empty_snapshot();
+    for name in ["v1", "v2"] {
+        snap.tags.push(crate::git::TagInfo {
+            name: name.into(),
+            date: String::new(),
+            message: String::new(),
+            hash: String::new(),
+        });
+    }
+    app.apply_msg_for_test(Msg::RepoLoaded {
+        index: 0,
+        data: Box::new(Ok(snap)),
+    });
+    assert_eq!(app.selected_item_index(), Some(1));
+}
+
+/// The outcome of a pull was overwritten by "analyzing" in the very same
+/// message, then blanked — on Home as well, by any row that finished loading.
+#[test]
+fn an_operation_result_survives_the_reload_it_triggers() {
+    let mut app = App::new();
+    app.repos = vec![repo("a", "/nonexistent/gdt-a")];
+    app.repo_index = Some(0);
+    app.screen = Screen::Repo;
+    app.apply_msg_for_test(Msg::OpDone {
+        ok: true,
+        text: "Fast-forward".into(),
+        repo_index: Some(0),
+    });
+    assert_eq!(app.status, "Fast-forward");
+    app.apply_msg_for_test(Msg::RepoLoaded {
+        index: 0,
+        data: Box::new(Ok(empty_snapshot())),
+    });
+    assert_eq!(app.status, "Fast-forward");
+
+    app.screen = Screen::Home;
+    let generation = app.home_generation();
+    app.apply_msg_for_test(Msg::HomeLoaded {
+        generation,
+        seq: u64::MAX,
+        index: 0,
+        row: Ok(HomeRow::default()),
+    });
+    assert_eq!(app.status, "Fast-forward");
+}
+
+/// A pull that finished while a repository was open reloaded only that
+/// repository, so the Home row it belonged to kept its old "behind" count.
+#[test]
+fn an_operation_refreshes_its_own_home_row_while_a_repo_is_open() {
+    let mut app = App::new();
+    app.repos = vec![
+        repo("a", "/nonexistent/gdt-a"),
+        repo("b", "/nonexistent/gdt-b"),
+    ];
+    app.repo_index = Some(1);
+    app.screen = Screen::Repo;
+    app.repo_loading = false;
+    let before = app.home_seq.get(&0).copied().unwrap_or(0);
+    app.apply_msg_for_test(Msg::OpDone {
+        ok: true,
+        text: "ok".into(),
+        repo_index: Some(0),
+    });
+    assert_eq!(app.home_seq.get(&0).copied(), Some(before + 1));
+    assert!(!app.repo_loading, "repo b was not touched by a's pull");
+}
+
+/// `git stash apply` and `git pull` can fail *after* writing conflicts to the
+/// working tree, so a failure needs the reload just as much.
+#[test]
+fn a_failed_operation_still_reloads_the_open_repo() {
+    let mut app = App::new();
+    app.repos = vec![repo("a", "/nonexistent/gdt-a")];
+    app.repo_index = Some(0);
+    app.screen = Screen::Repo;
+    app.repo_loading = false;
+    app.status = "Applying".into();
+    app.apply_msg_for_test(Msg::OpDone {
+        ok: false,
+        text: "CONFLICT".into(),
+        repo_index: None,
+    });
+    assert_eq!(app.error.as_deref(), Some("CONFLICT"));
+    assert!(app.repo_loading);
+    assert_ne!(app.status, "Applying");
+}
+
+/// A branch log that arrived after the user had moved on yanked them onto the
+/// Log screen, whose Esc then led to a Repo screen with no repository.
+#[test]
+fn a_late_branch_log_does_not_hijack_another_screen() {
+    let mut app = App::new();
+    app.repos = vec![repo("a", "/nonexistent/gdt-a")];
+    app.screen = Screen::Home;
+    app.status = app.t("loading_log");
+    app.apply_msg_for_test(Msg::LogLoaded {
+        path: "/nonexistent/gdt-a".into(),
+        title: "main".into(),
+        body: Ok("abc subject".into()),
+    });
+    assert_eq!(app.screen, Screen::Home);
+    assert!(app.log.is_none());
+    assert!(app.status.is_empty());
+}
+
+/// The wheel ran past the end without limit: the log went blank, and `k` then
+/// appeared dead until it had walked all the way back.
+#[test]
+fn the_mouse_wheel_stops_at_the_last_line() {
+    let mut app = App::new();
+    app.screen = Screen::Log;
+    app.log = Some(LogView {
+        title: "main".into(),
+        body: "a\nb\nc".into(),
+        scroll: 0,
+        filter: String::new(),
+    });
+    for _ in 0..10 {
+        app.handle_mouse_scroll(1);
+    }
+    assert_eq!(app.log.as_ref().unwrap().scroll, 2);
+
+    app.repos = vec![repo("a", "/nonexistent/gdt-a")];
+    app.open_commit_diff(0, "abc".into(), "m".into());
+    app.diff.as_mut().unwrap().lines = (1..=4)
+        .map(|n| DiffLine {
+            kind: DiffRowKind::Context,
+            text: format!(" {n}"),
+            old_no: Some(n),
+            new_no: Some(n),
+        })
+        .collect();
+    for _ in 0..10 {
+        app.handle_mouse_scroll(1);
+    }
+    assert_eq!(app.diff.as_ref().unwrap().scroll, 3);
+}
+
+/// Rows re-sort as results arrive. A cursor kept as a bare index slid onto a
+/// different repository, so `p` or `d` could hit one the user never chose.
+#[test]
+fn the_home_cursor_follows_its_repository_when_rows_resort() {
+    let mut app = App::new();
+    app.repos = vec![repo("a", "/tmp/gdt-a"), repo("b", "/tmp/gdt-b")];
+    app.home_rows.clear();
+    app.home_filter.clear();
+    app.group_filter = None;
+    app.set_sort_for_test(SORT_UPDATED_DESC);
+    for (i, date) in [(0, "2026-01-02"), (1, "2026-01-01")] {
+        app.home_rows.insert(
+            i,
+            HomeRow {
+                last_commit: date.into(),
+                ..Default::default()
+            },
+        );
+    }
+    app.home_selected = 0;
+    let generation = app.home_generation();
+    app.apply_msg_for_test(Msg::HomeLoaded {
+        generation,
+        seq: u64::MAX,
+        index: 1,
+        row: Ok(HomeRow {
+            last_commit: "2026-01-03".into(),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(app.filtered_home(), vec![1, 0]);
+    assert_eq!(app.home_selected, 1, "still on repository a");
+}
+
+/// `./repo` was stored verbatim in config.json, so the entry broke as soon as
+/// the app was started from any other directory.
+#[test]
+fn a_relative_path_is_registered_as_an_absolute_one() {
+    let resolved = resolve_user_path("./src");
+    assert!(resolved.is_absolute(), "{}", resolved.display());
+    assert!(resolved.ends_with("src"));
+    assert!(!resolved.to_string_lossy().contains("/./"));
+    // An SSH locator is not a filesystem path and must stay as typed.
+    assert_eq!(
+        resolve_user_path("ssh://host/srv/repo"),
+        PathBuf::from("ssh://host/srv/repo")
+    );
+}
+
+#[test]
+fn diff_command_arguments_keep_spaces() {
+    let ext = resolve_diff_command(
+        "'/opt/My Tool/bin' --title 'a b' {path} {range}",
+        std::path::Path::new("/tmp/my repo"),
+        None,
+        "WORKING_TREE",
+    )
+    .unwrap();
+    assert_eq!(ext.program, "/opt/My Tool/bin");
+    // An empty {range} (the working tree) is dropped, not passed as "".
+    assert_eq!(ext.args, vec!["--title", "a b", "/tmp/my repo"]);
+}
+
+#[test]
+fn ctrl_c_quits_from_help_as_documented() {
+    let mut app = App::new();
+    app.screen = Screen::Help;
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(app.should_quit);
 }

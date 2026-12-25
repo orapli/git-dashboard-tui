@@ -74,7 +74,9 @@ pub fn process_contributor_log(log_data: &str, members: &[Member]) -> Vec<Contri
             }
         }
 
-        let email_list = emails.into_iter().collect::<Vec<_>>().join(", ");
+        let mut emails: Vec<_> = emails.into_iter().collect();
+        emails.sort();
+        let email_list = emails.join(", ");
 
         contributors.push(Contributor {
             name,
@@ -88,7 +90,13 @@ pub fn process_contributor_log(log_data: &str, members: &[Member]) -> Vec<Contri
         });
     }
 
-    contributors.sort_by_key(|b| std::cmp::Reverse(b.commit_count));
+    // Name breaks ties: the map's order changes on every load, which moved
+    // rows under the cursor.
+    contributors.sort_by(|a, b| {
+        b.commit_count
+            .cmp(&a.commit_count)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     contributors
 }
 

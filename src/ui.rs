@@ -1,7 +1,7 @@
 use crate::app::{
-    App, CiOutcome, FocusPane, HomeFailure, ListViewport, RepoTab, Screen, classify_ci_status,
-    classify_home_error, column_for_sort_mode, dirty_split, short_hash, shorten_path_with_home,
-    sort_is_ascending, user_home_dir,
+    App, CiOutcome, FocusPane, HomeFailure, ListViewport, RepoTab, Screen, SelectionView,
+    classify_ci_status, classify_home_error, column_for_sort_mode, dirty_split, short_hash,
+    shorten_path_with_home, sort_is_ascending, user_home_dir,
 };
 use crate::colors::Palette;
 use crate::git::{CommitRef, DiffRowKind, GitOpState, GithubState, UpstreamState};
@@ -21,6 +21,7 @@ const HIGHLIGHT_SYMBOL: &str = "▸ ";
 pub fn draw(frame: &mut Frame, app: &App) {
     let pal = Palette::for_name(app.theme_name());
     let area = frame.area();
+    app.frame_size.set((area.width, area.height));
     frame.render_widget(
         Block::default().style(Style::default().bg(pal.bg).fg(pal.text)),
         area,
@@ -41,6 +42,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ])
         .split(area);
 
+    if let Some(view) = &app.selection_view {
+        draw_selection(frame, app, view, chunks[0].union(chunks[1]), pal);
+        draw_footer(frame, app, chunks[2], pal);
+        return;
+    }
     draw_title(frame, app, chunks[0], pal);
     match app.screen {
         Screen::Home => draw_home(frame, app, chunks[1], pal),
@@ -56,6 +62,52 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     draw_footer(frame, app, chunks[2], pal);
 
+    if let Some(menu) = &app.copy_menu {
+        let items: Vec<ListItem> = menu
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let key = if i < 9 {
+                    (i + 1).to_string()
+                } else {
+                    " ".into()
+                };
+                let first = item.text.lines().find(|l| !l.trim().is_empty());
+                let count = match item.text.lines().count() {
+                    0 | 1 => String::new(),
+                    n => format!(" ({n} {})", app.tt("lines", "行")),
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{key}  "), Style::default().fg(pal.accent)),
+                    Span::raw(format!("{}{count}", item.label)),
+                    Span::styled(
+                        format!("  {}", first.unwrap_or("").trim()),
+                        Style::default().fg(pal.muted),
+                    ),
+                ]))
+            })
+            .collect();
+        let rect = centered_rect(area, 40, 90, items.len() as u16 + 2);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Block::default().style(Style::default().bg(pal.surface)),
+            rect,
+        );
+        render_items(
+            frame,
+            rect,
+            pal,
+            items,
+            menu.selected,
+            app.tt(
+                "Copy — 1-9 or Enter, Esc: close",
+                "コピー — 1-9 か Enter、Esc: 閉じる",
+            ),
+            None,
+            &app.tt("Nothing to copy here", "コピーできる項目がありません"),
+        );
+    }
     if app.tool_menu.is_some() {
         // Height follows the content: the menu grows with the user's custom
         // commands, and a fixed box silently cut the last entries off.
@@ -112,11 +164,129 @@ pub fn draw(frame: &mut Frame, app: &App) {
         );
     }
     if app.is_adding_repo() {
-        draw_prompt(frame, area, &app.prompt_title(), app.input_buf(), pal);
+        let value = format!("{}█", app.input_buf());
+        draw_prompt(frame, area, &app.prompt_title(), &value, pal);
     }
     if let Some(msg) = app.confirm_message() {
-        draw_prompt(frame, area, &msg, "", pal);
+        draw_prompt(frame, area, &msg, app.confirm_detail().unwrap_or(""), pal);
     }
+}
+
+/// Text-selection mode: one pane across the full width with nothing beside
+/// it, so a drag picks up neither borders nor the neighbouring pane.
+fn draw_selection(frame: &mut Frame, app: &App, view: &SelectionView, area: Rect, pal: Palette) {
+    let pane = &view.panes[view.pane];
+    let title = format!(
+        "{}  {}/{}",
+        pane.title,
+        (view.top + 1).min(pane.rows.len()),
+        pane.rows.len()
+    );
+    let mut lines = vec![Line::styled(
+        format!("{}: {title}", app.tt("Select text", "文字選択")),
+        Style::default().fg(pal.bg).bg(pal.accent),
+    )];
+    let height = area.height as usize;
+    for row in &pane.rows[view.top.min(pane.rows.len())..] {
+        if lines.len() >= height {
+            break;
+        }
+        let color = match row.chars().next() {
+            Some('+') if pane.is_diff => pal.green,
+            Some('-') if pane.is_diff => pal.red,
+            _ => pal.text,
+        };
+        for part in wrap_columns(row, area.width.max(1) as usize) {
+            lines.push(Line::styled(part, Style::default().fg(color)));
+        }
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// The screen as it is shown, as plain text: without pane borders, title-bar
+/// buttons, key hints or a passing status message, which are about the
+/// dashboard and not its content. An error is kept: it is worth pasting.
+pub fn screen_text(app: &App) -> String {
+    let (width, height) = app.frame_size.get();
+    if width == 0 || height == 0 {
+        return String::new();
+    }
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    let Ok(mut terminal) = ratatui::Terminal::new(backend) else {
+        return String::new();
+    };
+    if terminal.draw(|f| draw(f, app)).is_err() {
+        return String::new();
+    }
+    let hints = footer_hint_rows(app, width);
+    let message_row = u16::from(app.error.is_some());
+    let footer = height.saturating_sub(hints + 1)..height.saturating_sub(message_row);
+    let mut buffer = terminal.backend().buffer().clone();
+    let buttons = app.nav_button_bounds.borrow();
+    let end = buttons.last().map_or(0, |b| b.1).min(width);
+    for x in 0..end {
+        buffer[(x, 0)].reset();
+    }
+    buffer_text(&buffer, footer)
+}
+
+fn buffer_text(buf: &ratatui::buffer::Buffer, skip: std::ops::Range<u16>) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let (width, height) = (buf.area.width, buf.area.height);
+    let border = pane_borders(buf);
+    let mut lines: Vec<String> = Vec::new();
+    for y in (0..height).filter(|y| !skip.contains(y)) {
+        let mut line = String::new();
+        let mut x = 0;
+        while x < width {
+            let symbol = buf[(x, y)].symbol();
+            if border.contains(&(x, y)) {
+                line.push(' ');
+                x += 1;
+            } else {
+                line.push_str(symbol);
+                // A wide character owns the next cell too.
+                x += symbol.width().max(1) as u16;
+            }
+        }
+        let line = line.trim_end();
+        // One blank line is enough where a pane had empty rows.
+        if !line.is_empty() || lines.last().is_some_and(|l| !l.is_empty()) {
+            lines.push(line.to_string());
+        }
+    }
+    lines.join("\n").trim().to_string()
+}
+
+/// The cells that draw a pane's frame. Found by following complete boxes, not
+/// by character, so a table or a tree inside a file is left alone.
+fn pane_borders(buf: &ratatui::buffer::Buffer) -> std::collections::HashSet<(u16, u16)> {
+    let (width, height) = (buf.area.width, buf.area.height);
+    let at = |x: u16, y: u16| buf[(x, y)].symbol();
+    let mut cells = std::collections::HashSet::new();
+    let mut panes: Vec<Rect> = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            if at(x, y) != "┌" || panes.iter().any(|p| p.contains((x, y).into())) {
+                continue;
+            }
+            // Down the left side and along the bottom: the top has the title.
+            let Some(bottom) = (y + 1..height).find(|&b| at(x, b) != "│") else {
+                continue;
+            };
+            let Some(right) = (x + 1..width).find(|&r| at(r, bottom) != "─") else {
+                continue;
+            };
+            if at(x, bottom) != "└" || at(right, bottom) != "┘" || at(right, y) != "┐" {
+                continue;
+            }
+            panes.push(Rect::new(x, y, right - x + 1, bottom - y + 1));
+            cells.extend((y..=bottom).flat_map(|b| [(x, b), (right, b)]));
+            cells.extend((x..=right).map(|c| (c, bottom)));
+            cells.extend((x..=right).filter(|&c| at(c, y) == "─").map(|c| (c, y)));
+        }
+    }
+    cells
 }
 
 fn draw_title(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
@@ -1780,7 +1950,23 @@ fn draw_commits(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         preview_lines.push(Line::from(header_spans));
         preview_lines.push(Line::from(sel.message.clone()));
     }
-    if let Some(p) = &app.commit_preview {
+    // The previous commit's details stay in `commit_preview` until the new ones
+    // arrive; under the new commit's heading they would be misattributed.
+    let selected_hash = vis
+        .get(app.list_selected)
+        .and_then(|&i| data.commits.get(i))
+        .map(|c| c.hash.as_str());
+    let preview = app
+        .commit_preview
+        .as_ref()
+        .filter(|p| Some(p.hash.as_str()) == selected_hash);
+    if preview.is_none() && selected_hash.is_some() {
+        preview_lines.push(Line::styled(
+            app.tt("Loading details…", "詳細を読み込み中…"),
+            Style::default().fg(pal.muted),
+        ));
+    }
+    if let Some(p) = preview {
         preview_lines.push(Line::from(""));
         for row in p.header.lines() {
             preview_lines.push(Line::styled(
@@ -3188,8 +3374,15 @@ fn help_global_section(app: &App) -> HelpSection {
             help_row(
                 "v",
                 app.tt(
-                    "release the mouse to drag-select text; v/Esc resumes",
-                    "マウスを解放して文字をドラッグ選択。v/Escで復帰",
+                    "show one pane without borders to drag-select text; v/Esc resumes",
+                    "ペインを枠なしで表示し、文字をドラッグ選択。v/Escで復帰",
+                ),
+            ),
+            help_row(
+                "Y",
+                app.tt(
+                    "copy menu: the screen, a whole pane, the selected line, hash or path",
+                    "コピーメニュー（画面・ペイン全体・選択行・ハッシュ・パス）",
                 ),
             ),
             help_row(
@@ -3352,8 +3545,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "y",
                     app.tt(
-                        "copy the repository path to the clipboard (OSC 52)",
-                        "リポジトリのパスをクリップボードへコピー（OSC 52）",
+                        "copy the repository path to the clipboard",
+                        "リポジトリのパスをクリップボードへコピー",
                     ),
                 ),
                 help_row(
@@ -3463,13 +3656,6 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                     app.tt(
                         "copy the selected commit/branch/tag/stash/author/file",
                         "選択中のコミット/ブランチ/タグ/stash/作者/ファイルをコピー",
-                    ),
-                ),
-                help_row(
-                    "Y",
-                    app.tt(
-                        "copy the complete Commit pane (Commits tab)",
-                        "コミット内容ペイン全文をコピー（Commitsタブ）",
                     ),
                 ),
                 help_row(
@@ -3829,8 +4015,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "y",
                     app.tt(
-                        "copy this path to the clipboard (OSC 52)",
-                        "このパスをクリップボードへコピー（OSC 52）",
+                        "copy this path to the clipboard",
+                        "このパスをクリップボードへコピー",
                     ),
                 ),
                 help_row("Esc / q", app.tt("close the menu", "メニューを閉じる")),
@@ -3918,14 +4104,34 @@ fn centered_rect(area: Rect, min_w: u16, max_w: u16, h: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// Break `text` into pieces at most `width` columns wide, anywhere.
+fn wrap_columns(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    let mut lines = vec![String::new()];
+    let mut used = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w > width && used > 0 {
+            lines.push(String::new());
+            used = 0;
+        }
+        lines.last_mut().expect("starts non-empty").push(c);
+        used += w;
+    }
+    lines
+}
+
 fn draw_prompt(frame: &mut Frame, area: Rect, title: &str, value: &str, pal: Palette) {
     let rect = centered_rect(area, 20, 80, 5);
     frame.render_widget(Clear, rect);
-    let body = if value.is_empty() {
-        String::new()
-    } else {
-        format!("{value}█")
-    };
+    // Wrapped, and scrolled to the end: a long path used to run out of the box
+    // with the cursor, so its last characters were typed blind.
+    let width = rect.width.saturating_sub(2).max(1) as usize;
+    let lines = wrap_columns(value, width);
+    let skip = lines
+        .len()
+        .saturating_sub(rect.height.saturating_sub(2) as usize);
+    let body: Vec<Line> = lines.into_iter().skip(skip).map(Line::from).collect();
     frame.render_widget(
         Paragraph::new(body).block(
             Block::default()
@@ -5992,7 +6198,7 @@ mod footer_and_help_tests {
         for screen in [Screen::Home, Screen::Repo, Screen::Diff, Screen::Workspace] {
             app.screen = screen;
             assert!(
-                app.footer_hints().iter().any(|(k, _)| k == "y"),
+                app.footer_hints().iter().any(|(k, _)| k == "y/Y"),
                 "no y hint on {screen:?}"
             );
         }

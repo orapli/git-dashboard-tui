@@ -12,7 +12,7 @@ pub mod syntax;
 pub mod ui;
 
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
-use crossterm::terminal::{self, LeaveAlternateScreen};
+use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{cursor, execute};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -61,8 +61,13 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
         orig_hook,
     ));
 
-    enter_tui();
-    let mut terminal = ratatui::init();
+    let mut terminal = match init_terminal() {
+        Ok(terminal) => terminal,
+        Err(e) => {
+            restore_terminal();
+            return Err(e.into());
+        }
+    };
     let mut app = App::new();
     if let Some(path) = focus {
         cli::focus_repository(&mut app, path);
@@ -74,8 +79,16 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-fn enter_tui() {
-    let _ = execute!(io::stdout(), EnableMouseCapture);
+/// Take over the terminal: raw mode, alternate screen, mouse reporting.
+///
+/// Deliberately not `ratatui::init()`. That also installs a panic hook of its
+/// own — one more on every call — which restores the terminal for a panic on
+/// *any* thread, so a contained worker panic still dropped the live UI out of
+/// raw mode and defeated [`terminal_panic_hook`].
+fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
+    terminal::enable_raw_mode()?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))
 }
 
 /// Hand the terminal back to the shell: leave mouse reporting, raw mode and
@@ -121,8 +134,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             let result = if tool.wait {
                 leave_tui();
                 let result = run_work_tool(&tool);
-                enter_tui();
-                *terminal = ratatui::init();
+                *terminal = init_terminal()?;
                 drain_pending_keys();
                 result
             } else {
@@ -138,8 +150,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             let mode = external_launch_mode(&ext.program);
             leave_tui();
             let msg = run_external(&ext, mode == ExternalLaunchMode::Terminal);
-            enter_tui();
-            *terminal = ratatui::init();
+            *terminal = init_terminal()?;
             drain_pending_keys();
             match msg {
                 Ok(s) => app.status = s,
@@ -150,8 +161,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
         if let Some(dir) = app.take_terminal() {
             leave_tui();
             let msg = run_terminal(&dir);
-            enter_tui();
-            *terminal = ratatui::init();
+            *terminal = init_terminal()?;
             drain_pending_keys();
             app.after_external_work(&dir);
             if let Err(e) = msg {
@@ -159,10 +169,13 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             }
             continue;
         }
-        // Draw the selection-mode instructions once, then freeze the frame.
+        // Draw the selection-mode pane once, then freeze the frame.
         // Redrawing while the user drags would clear the terminal's native
         // selection. Background results may still arrive and are shown as
         // soon as normal mouse mode resumes.
+        if std::mem::take(&mut app.selection_redraw) {
+            selection_frame_drawn = false;
+        }
         if !app.text_selection_mode || !selection_frame_drawn {
             terminal.draw(|frame| ui::draw(frame, app))?;
             selection_frame_drawn = app.text_selection_mode;
@@ -181,9 +194,14 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     app.handle_key(key);
                 }
-                Event::Mouse(mouse) => {
+                // Reports already queued when `v` released the mouse must not
+                // move the selection underneath the frozen frame.
+                Event::Mouse(mouse) if !app.text_selection_mode => {
                     app.handle_mouse(mouse);
                 }
+                // The frozen frame no longer fits, and the terminal dropped
+                // its selection anyway: draw once at the new size.
+                Event::Resize(..) => selection_frame_drawn = false,
                 _ => {}
             }
         }

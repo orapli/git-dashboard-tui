@@ -1,4 +1,8 @@
-//! Copying one identifier to the system clipboard with OSC 52.
+//! Copying to the clipboard: `pbcopy` on macOS, otherwise OSC 52.
+//!
+//! `pbcopy` reports whether it worked and has no practical size limit, but it
+//! writes the clipboard of the machine this process runs on — over SSH that is
+//! the wrong one, so there, and wherever it fails, the terminal is asked.
 //!
 //! # Why this is allowed to emit what `git::strip_control_sequences` forbids
 //!
@@ -57,6 +61,22 @@ fn is_invisible_or_bidi(c: char) -> bool {
     )
 }
 
+/// Which way a copy went, and so how much can be said about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The system clipboard was written.
+    System,
+    /// OSC 52 was sent; the terminal may have ignored it.
+    Terminal,
+}
+
+/// What was copied, after sanitising.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub text: String,
+    pub via: Delivery,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardError {
     /// Nothing left to copy once control characters were removed.
@@ -69,7 +89,7 @@ pub enum ClipboardError {
 /// characters (a paste would otherwise execute in the shell the user is
 /// jumping to), no invisible or bidi-reordering characters (see
 /// [`is_invisible_or_bidi`] — a paste would otherwise *read* as something
-/// else), no surrounding whitespace, bounded length.
+/// else), no surrounding whitespace.
 pub fn sanitize(text: &str) -> Result<String, ClipboardError> {
     let cleaned: String = text
         .chars()
@@ -78,9 +98,6 @@ pub fn sanitize(text: &str) -> Result<String, ClipboardError> {
     let cleaned = cleaned.trim().to_string();
     if cleaned.is_empty() {
         return Err(ClipboardError::Empty);
-    }
-    if cleaned.len() > MAX_CLIPBOARD_BYTES {
-        return Err(ClipboardError::TooLong(cleaned.len()));
     }
     Ok(cleaned)
 }
@@ -93,12 +110,10 @@ pub fn sanitize_multiline(text: &str) -> Result<String, ClipboardError> {
         .chars()
         .filter(|c| *c == '\n' || (!c.is_control() && !is_invisible_or_bidi(*c)))
         .collect();
-    let cleaned = cleaned.trim().to_string();
-    if cleaned.is_empty() {
+    // Only blank lines go: the first line's indentation is part of a diff.
+    let cleaned = cleaned.trim_matches('\n').to_string();
+    if cleaned.trim().is_empty() {
         return Err(ClipboardError::Empty);
-    }
-    if cleaned.len() > MAX_CLIPBOARD_BYTES {
-        return Err(ClipboardError::TooLong(cleaned.len()));
     }
     Ok(cleaned)
 }
@@ -111,19 +126,82 @@ pub fn osc52_sequence(text: &str) -> String {
     format!("\u{1b}]52;c;{}\u{7}", base64(text.as_bytes()))
 }
 
-/// Sanitise `text`, send it to the terminal's clipboard, and return what was
-/// actually sent so the caller can show it.
-pub fn copy(text: &str) -> Result<String, ClipboardError> {
-    let clean = sanitize(text)?;
-    emit(&osc52_sequence(&clean));
-    Ok(clean)
+/// Sanitise `text`, copy it, and return what was actually copied so the
+/// caller can show it.
+pub fn copy(text: &str) -> Result<Copied, ClipboardError> {
+    deliver(sanitize(text)?)
 }
 
 /// Copy prose without discarding its line breaks.
-pub fn copy_multiline(text: &str) -> Result<String, ClipboardError> {
-    let clean = sanitize_multiline(text)?;
-    emit(&osc52_sequence(&clean));
-    Ok(clean)
+pub fn copy_multiline(text: &str) -> Result<Copied, ClipboardError> {
+    deliver(sanitize_multiline(text)?)
+}
+
+fn deliver(text: String) -> Result<Copied, ClipboardError> {
+    if copy_to_system(&text) {
+        let via = Delivery::System;
+        return Ok(Copied { text, via });
+    }
+    // Truncating silently would be worse than refusing.
+    if text.len() > MAX_CLIPBOARD_BYTES {
+        return Err(ClipboardError::TooLong(text.len()));
+    }
+    emit(&osc52_sequence(&text));
+    let via = Delivery::Terminal;
+    Ok(Copied { text, via })
+}
+
+/// Tests must never touch the developer's clipboard.
+#[cfg(any(test, not(target_os = "macos")))]
+fn copy_to_system(_: &str) -> bool {
+    false
+}
+
+#[cfg(all(not(test), target_os = "macos"))]
+fn copy_to_system(text: &str) -> bool {
+    let remote = ["SSH_CONNECTION", "SSH_TTY"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+    !remote && pipe_to("/usr/bin/pbcopy", text)
+}
+
+/// Feed `text` to a clipboard program; `true` once it exited successfully.
+/// Bounded, because this runs on the UI thread.
+#[cfg(any(test, target_os = "macos"))]
+fn pipe_to(program: &str, text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let spawned = Command::new(program)
+        // pbcopy decodes its input by locale; in the C locale Japanese text
+        // would arrive garbled.
+        .env("LC_ALL", "en_US.UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = spawned else {
+        return false;
+    };
+    // Written from a thread: a program that never reads would block it.
+    let writer = child.stdin.take().map(|mut stdin| {
+        let bytes = text.as_bytes().to_vec();
+        std::thread::spawn(move || stdin.write_all(&bytes).is_ok())
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let exited = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    exited && writer.is_some_and(|w| w.join().unwrap_or(false))
 }
 
 /// Write the sequence straight to stdout.
@@ -259,25 +337,37 @@ mod tests {
     fn length_is_capped() {
         let long = "a".repeat(MAX_CLIPBOARD_BYTES + 1);
         assert_eq!(
-            sanitize(&long),
+            copy(&long),
             Err(ClipboardError::TooLong(MAX_CLIPBOARD_BYTES + 1))
         );
-        assert!(sanitize(&"a".repeat(MAX_CLIPBOARD_BYTES)).is_ok());
+        assert!(copy(&"a".repeat(MAX_CLIPBOARD_BYTES)).is_ok());
     }
 
     #[test]
     fn multiline_copy_preserves_lines_but_removes_unsafe_controls() {
         take_emitted();
-        let copied = copy_multiline(" subject\n\nbody\ttext\u{202e}\n ").unwrap();
-        assert_eq!(copied, "subject\n\nbodytext");
-        assert_eq!(take_emitted(), Some(osc52_sequence("subject\n\nbodytext")));
+        let copied = copy_multiline("\n subject\n\nbody\ttext\u{202e}\n\n").unwrap();
+        assert_eq!(copied.text, " subject\n\nbodytext");
+        assert_eq!(copied.via, Delivery::Terminal);
+        assert_eq!(take_emitted(), Some(osc52_sequence(" subject\n\nbodytext")));
+        assert_eq!(copy_multiline("\n  \n"), Err(ClipboardError::Empty));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clipboard_program_only_counts_when_it_took_the_text() {
+        // More than a pipe buffer, so an unread pipe would block the writer.
+        let text = "あ".repeat(100_000);
+        assert!(pipe_to("/bin/cat", &text));
+        assert!(!pipe_to("/usr/bin/false", &text));
+        assert!(!pipe_to("/nonexistent/pbcopy", &text));
     }
 
     #[test]
     fn the_emitted_sequence_is_well_formed() {
         take_emitted();
         let copied = copy(" abc1234 ").unwrap();
-        assert_eq!(copied, "abc1234");
+        assert_eq!(copied.text, "abc1234");
         let seq = take_emitted().unwrap();
         assert_eq!(seq, "\u{1b}]52;c;YWJjMTIzNA==\u{7}");
         assert!(seq.starts_with("\u{1b}]52;c;"));

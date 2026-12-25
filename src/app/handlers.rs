@@ -27,6 +27,7 @@ impl App {
         if self.confirm.is_some()
             || self.input.is_some()
             || self.tool_menu.is_some()
+            || self.copy_menu.is_some()
             || self.tool_editor.is_some()
             || self.nav_popup
         {
@@ -61,7 +62,8 @@ impl App {
             Screen::Diff => {
                 if let Some(ref mut diff) = self.diff {
                     if delta > 0 {
-                        diff.scroll = diff.scroll.saturating_add(3);
+                        let max = diff.lines.len().saturating_sub(1);
+                        diff.scroll = diff.scroll.saturating_add(3).min(max);
                     } else {
                         diff.scroll = diff.scroll.saturating_sub(3);
                     }
@@ -115,7 +117,8 @@ impl App {
             Screen::Log => {
                 if let Some(ref mut log) = self.log {
                     if delta > 0 {
-                        log.scroll = log.scroll.saturating_add(3);
+                        let max = log.body.lines().count().saturating_sub(1);
+                        log.scroll = log.scroll.saturating_add(3).min(max);
                     } else {
                         log.scroll = log.scroll.saturating_sub(3);
                     }
@@ -186,6 +189,7 @@ impl App {
         if self.confirm.is_some()
             || self.input.is_some()
             || self.tool_menu.is_some()
+            || self.copy_menu.is_some()
             || self.tool_editor.is_some()
         {
             return;

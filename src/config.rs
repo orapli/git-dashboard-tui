@@ -14,6 +14,10 @@ pub(crate) fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
+    // Renaming over a symlink replaces the link, detaching a config file kept
+    // in a dotfiles repository. Write through to what it points at.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = target.as_path();
     let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), n));
     fs::write(&tmp, content)?;
     fs::rename(&tmp, path)
@@ -292,6 +296,22 @@ pub fn save_preferences(prefs: &Preferences) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_keeps_a_symlinked_config_linked() {
+        let dir = std::env::temp_dir().join(format!("gdt-link-{}", std::process::id()));
+        fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let real = dir.join("dotfiles/prefs.json");
+        let link = dir.join("prefs.json");
+        fs::write(&real, "old").unwrap();
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "new").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+        fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn test_language_serde_roundtrip() {

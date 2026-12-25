@@ -653,35 +653,34 @@ pub fn count_conflicts(status_porcelain: &str) -> usize {
 }
 
 pub fn get_branches(repo_path: &Path) -> Result<Vec<BranchInfo>, String> {
-    let output = match run_git_cmd(
+    // Full refnames: the short form does not say whether `team/x` is a local
+    // branch or remote `team`'s, and prints `refs/remotes/origin/HEAD` as a
+    // branch called `origin`.
+    let output = run_git_cmd(
         repo_path,
         &[
             "branch",
             "-a",
-            "--format=%(refname:short)|||%(committerdate:unix)|||%(authorname)|||%(subject)",
+            "--format=%(refname)|||%(committerdate:unix)|||%(authorname)|||%(symref)|||%(subject)",
         ],
-    ) {
-        Ok(data) => data,
-        Err(_) => return Ok(Vec::new()),
-    };
+    )?;
 
     let mut branches = Vec::new();
-    let mut seen = std::collections::HashSet::new();
 
     for line in output.lines() {
-        let [refname, date_raw, author, message] = split_fields::<4>(line);
-        let refname = refname.to_string();
-        if refname.is_empty() || refname == "HEAD" || refname.contains("->") {
+        let [refname, date_raw, author, symref, message] = split_fields::<5>(line);
+        let (clean_name, is_remote) = if let Some(name) = refname.strip_prefix("refs/heads/") {
+            (name.to_string(), false)
+        } else if let Some(name) = refname.strip_prefix("refs/remotes/") {
+            // A remote's HEAD only points at one of its other branches.
+            if !symref.is_empty() {
+                continue;
+            }
+            (name.to_string(), true)
+        } else {
+            // "(HEAD detached at …)" and the like: a state, not a branch.
             continue;
-        }
-
-        if seen.contains(&refname) {
-            continue;
-        }
-        seen.insert(refname.clone());
-
-        let is_remote = refname.starts_with("remotes/") || refname.starts_with("origin/");
-        let clean_name = refname.trim_start_matches("remotes/").to_string();
+        };
 
         let date_unix: i64 = date_raw.parse().unwrap_or(0);
         let author = author.to_string();

@@ -9,11 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Commit details can be copied as text.** Press `Y` on the Commits tab to copy the
-  complete message, metadata, and changed-file list with line breaks preserved. The
-  existing `y` shortcut continues to copy the commit hash. Press `v` anywhere to release
-  mouse capture and freeze the frame for native terminal drag-selection; `v` or `Esc`
-  resumes normal mouse operation.
+- **`Y` opens a copy menu on every screen:** the screen as shown (without pane borders), a
+  whole pane including the lines out of view, the current diff hunk, the selected line, or a
+  single value such as a hash, a path or `path:line`. On Commits it includes the complete
+  message, metadata and changed-file list. `y` still copies the one identifier directly.
+- **`v` shows the current pane across the full width without borders** and releases the mouse,
+  so a terminal drag-selection picks up nothing else. `j`/`k` scroll, `Tab` switches pane, and
+  `v` or `Esc` resumes normal operation.
+- **Copies on macOS go through `pbcopy`**, which works in every terminal, confirms success and
+  has no 64 KiB limit. Over SSH and on other systems OSC 52 is used as before.
+- The stash drop confirmation names the stash.
+
+### Fixed
+
+- **A stale stash list can no longer drop the wrong stash.** Apply and drop now check that
+  `stash@{n}` still names the stash that was on screen, and refuse otherwise.
+- **Diffs keep lines that look like a file header.** A removed `-- comment` (SQL, Lua) or an
+  added `++ …` was hidden, and later line numbers were wrong.
+- **Renamed files diff against their old path** instead of appearing entirely added.
+- **A background worker panic no longer breaks the display.** ratatui's own panic hook still
+  restored the terminal under the running UI.
+- **The Home cursor follows its repository** when rows re-sort during a refresh, and the
+  Commits cursor follows its commit across a reload.
+- **Pull, fetch and stash results stay visible** instead of being overwritten by the reload
+  they trigger. The Home row is updated even while another repository is open, and an open
+  repository is reloaded after a failed operation, which may have left conflicts.
+- Repositories entered with a relative path are saved as absolute paths.
+- Diff tool commands accept quoted arguments, and `{path}` may contain spaces.
+- Leaving a repository while it loads no longer leaves the busy indicator spinning, and a
+  branch log that arrives late no longer opens over another screen.
+- The Commit pane no longer shows the previous commit's details under the new heading.
+- Remote branches of any remote are marked as remote, and `origin/HEAD` is no longer listed as
+  a branch called `origin`.
+- Diffs work in a repository registered at a subdirectory, and a name such as `[id].tsx` no
+  longer matches other files.
+- Config files that are symbolic links stay links when saved.
+- ssh no longer prompts for a passphrase or host key over the UI during pull and fetch.
+- Contributors and members with equal commit counts keep a stable order.
+- A Home row is updated after a failed pull, and prompts show the end of a long input.
+- The selection stays valid when a list shrinks, the mouse wheel stops at the last line of a
+  diff or log, text-selection mode redraws after a resize, and `Ctrl+C` quits from Help.
 
 ## [0.5.4] - 2026-09-16
 

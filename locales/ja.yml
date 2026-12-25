@@ -24,6 +24,8 @@ app_description: "Git リポジトリのコミット・ブランチ・貢献者�
 app_title: "Gitリポジトリ分析ダッシュボード"
 appearance: "外観設定"
 apply_stash: "適用"
+stash_changed: "stash の一覧が変わっています。再読込後の一覧を確認して、もう一度実行してください。"
+loading_log: "ログを読み込み中..."
 back_to_dashboard: "ダッシュボードへ戻る"
 back_to_home: "ホームへ戻る"
 binary_file_no_diff: "バイナリファイルのため差分を表示できません"

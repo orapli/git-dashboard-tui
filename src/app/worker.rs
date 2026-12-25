@@ -233,7 +233,8 @@ fn panic_report(job: &Job) -> Vec<Msg> {
             header: Err(panic_text_default()),
             files: Err(panic_text_default()),
         }],
-        Job::LoadBranchLog { branch, .. } => vec![Msg::LogLoaded {
+        Job::LoadBranchLog { path, branch } => vec![Msg::LogLoaded {
+            path: path.clone(),
             title: branch.clone(),
             body: Err(panic_text_default()),
         }],
@@ -385,15 +386,16 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
             base,
             target,
             file,
+            old_file,
             three_dot,
             ignore_whitespace,
             full,
         } => {
-            let result = git::get_file_diff(
+            let result = git::get_moved_file_diff(
                 &path,
                 base.as_deref(),
                 &target,
-                &file,
+                (&file, old_file.as_deref()),
                 ignore_whitespace,
                 full,
                 three_dot,
@@ -433,11 +435,30 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
         Job::Fetch { index, path, lang } => {
             op_done(git::fetch_repository(&path, lang), Some(index))
         }
-        Job::StashApply { path, stash_ref } => op_done(git::apply_stash(&path, &stash_ref), None),
-        Job::StashDrop { path, stash_ref } => op_done(git::drop_stash(&path, &stash_ref), None),
+        Job::StashApply {
+            path,
+            stash_ref,
+            stash_hash,
+            lang,
+        } => op_done(
+            git::verify_stash(&path, &stash_ref, &stash_hash, lang)
+                .and_then(|()| git::apply_stash(&path, &stash_ref)),
+            None,
+        ),
+        Job::StashDrop {
+            path,
+            stash_ref,
+            stash_hash,
+            lang,
+        } => op_done(
+            git::verify_stash(&path, &stash_ref, &stash_hash, lang)
+                .and_then(|()| git::drop_stash(&path, &stash_ref)),
+            None,
+        ),
         Job::LoadBranchLog { path, branch } => {
             let body = git::get_branch_oneline_log(&path, &branch, 200);
             Msg::LogLoaded {
+                path,
                 title: branch,
                 body,
             }
@@ -656,6 +677,8 @@ pub fn compute_global_members(
             .cmp(&a.is_active)
             .then_with(|| b.total_commits.cmp(&a.total_commits))
             .then_with(|| b.latest_commit_date.cmp(&a.latest_commit_date))
+            // The map has no order of its own: ties would shuffle per load.
+            .then_with(|| a.canonical_name.cmp(&b.canonical_name))
     });
 
     list
@@ -836,7 +859,20 @@ pub fn resolve_diff_command(
     if t.is_empty() {
         return Err("diff command is empty".into());
     }
-    let first = t.split_whitespace().next().unwrap_or(t);
+    // Two refs side by side are one range argument, so join them first.
+    let t = &t.replace("{base} {target}", "{range}");
+    // Split before substituting, so a repository path containing a space stays
+    // one argument. Quoting rules apply only when a quote is present: they
+    // would otherwise eat the backslashes of an unquoted Windows path.
+    let words: Vec<String> = if t.contains(['"', '\'']) {
+        shell_words::split(t).map_err(|e| format!("diff command: {e}"))?
+    } else {
+        t.split_whitespace().map(str::to_string).collect()
+    };
+    let first = words
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| "diff command has no program".to_string())?;
     let is_hunk = is_hunk_program(first);
     if is_hunk && !t.contains('{') {
         let wt = target == "WORKING_TREE";
@@ -869,20 +905,21 @@ pub fn resolve_diff_command(
         Some(b) if !spec.is_empty() => format!("{b}..{spec}"),
         _ => spec.clone(),
     };
-    let expanded = t
-        .replace("{path}", &repo.display().to_string())
-        .replace("{repo}", &repo.display().to_string())
-        .replace("{range}", &range)
-        .replace("{base} {target}", &range)
-        .replace("{base}", base.unwrap_or(""))
-        .replace("{target}", &spec)
-        .replace("{file}", "");
-    let mut parts = expanded.split_whitespace();
+    let mut parts = words.iter().filter_map(|word| {
+        let value = word
+            .replace("{path}", &repo.display().to_string())
+            .replace("{repo}", &repo.display().to_string())
+            .replace("{range}", &range)
+            .replace("{base}", base.unwrap_or(""))
+            .replace("{target}", &spec)
+            .replace("{file}", "");
+        // A placeholder with no value here disappears; a literal "" stays.
+        (!value.is_empty() || word.is_empty()).then_some(value)
+    });
     let program = parts
         .next()
-        .ok_or_else(|| "diff command has no program".to_string())?
-        .to_string();
-    let mut args: Vec<String> = parts.map(str::to_string).collect();
+        .ok_or_else(|| "diff command has no program".to_string())?;
+    let mut args: Vec<String> = parts.collect();
     if is_hunk_program(&program)
         && args.first().is_some_and(|a| a == "show")
         && args.get(1).is_some_and(|a| a.contains(".."))

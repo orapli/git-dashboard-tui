@@ -1,5 +1,5 @@
 use super::*;
-use crate::clipboard::{self, ClipboardError};
+use crate::clipboard;
 use crate::config::CustomCommand;
 use crate::handoff::{
     self, EditStage, MAX_CUSTOM_COMMANDS, PLACEHOLDERS, TemplateError, ToolContext, ToolEditor,
@@ -43,7 +43,7 @@ fn template_program(template: &str) -> Option<String> {
 /// The topmost visible row may be a hunk header, which has no number, so the
 /// first numbered row at or below it is the honest answer to "which line am I
 /// looking at".
-fn current_diff_line(diff: &DiffView) -> Option<usize> {
+pub(super) fn current_diff_line(diff: &DiffView) -> Option<usize> {
     diff.lines
         .iter()
         .skip(diff.scroll)
@@ -687,104 +687,14 @@ impl App {
         self.yank(&label, &value);
     }
 
-    /// Copy the complete text shown in the Commit pane. `y` remains the fast
-    /// path for the hash; uppercase `Y` is intentionally scoped to this pane
-    /// so it cannot unexpectedly copy a large payload elsewhere.
-    pub(super) fn yank_commit_details(&mut self) {
-        let selected_hash = self.selected_item_index().and_then(|item| {
-            self.repo_data
-                .as_ref()?
-                .commits
-                .get(item)
-                .map(|commit| commit.hash.as_str())
-        });
-        let Some(preview) = self
-            .commit_preview
-            .as_ref()
-            .filter(|preview| Some(preview.hash.as_str()) == selected_hash)
-        else {
-            let message = self.tt(
-                "Commit details are still loading",
-                "コミット詳細を読み込み中です",
-            );
-            self.post_status(message);
-            return;
-        };
-
-        let mut text = preview.header.trim().to_string();
-        if !preview.files.is_empty() {
-            text.push_str("\n\n");
-            for (index, file) in preview.files.iter().enumerate() {
-                if index > 0 {
-                    text.push('\n');
-                }
-                text.push_str(&format!(
-                    "[{}] +{}/-{}  {}",
-                    file.status, file.additions, file.deletions, file.path
-                ));
-            }
-        }
-
-        match clipboard::copy_multiline(&text) {
-            Ok(_) => {
-                let message = format!(
-                    "{} {} {}",
-                    self.tt("Copied", "コピー送信"),
-                    self.tt("commit details", "コミット詳細"),
-                    self.tt(
-                        "(OSC 52 — your terminal may ignore it)",
-                        "（OSC 52・無視する端末もあります）"
-                    )
-                );
-                self.post_status(message);
-            }
-            Err(ClipboardError::Empty) => {
-                self.error = Some(self.tt("Nothing to copy", "コピーできる文字列がありません"));
-            }
-            Err(ClipboardError::TooLong(n)) => {
-                self.error = Some(format!(
-                    "{} ({n} > {})",
-                    self.tt("Too long to copy", "長すぎるためコピーしません"),
-                    clipboard::MAX_CLIPBOARD_BYTES
-                ));
-            }
-        }
-    }
-
-    fn yank(&mut self, label: &str, value: &str) {
-        match clipboard::copy(value) {
-            Ok(copied) => {
-                // Deliberately does not claim the clipboard was written: OSC
-                // 52 is one-way and several terminals (and tmux without
-                // `set-clipboard on`) drop it silently. The caveat comes
-                // before the value because the footer is one line: a long
-                // path must truncate away the value, never the caveat.
-                let message = format!(
-                    "{} {label} {}: {copied}",
-                    self.tt("Copied", "コピー送信"),
-                    self.tt(
-                        "(OSC 52 — your terminal may ignore it)",
-                        "（OSC 52・無視する端末もあります）"
-                    )
-                );
-                self.post_status(message);
-            }
-            Err(ClipboardError::Empty) => {
-                self.error = Some(self.tt("Nothing to copy", "コピーできる文字列がありません"));
-            }
-            Err(ClipboardError::TooLong(n)) => {
-                self.error = Some(format!(
-                    "{} ({n} > {})",
-                    self.tt("Too long to copy", "長すぎるためコピーしません"),
-                    clipboard::MAX_CLIPBOARD_BYTES
-                ));
-            }
-        }
+    pub(super) fn yank(&mut self, label: &str, value: &str) {
+        let result = clipboard::copy(value).map(|c| (c.via, c.text));
+        self.report_copy(label, result);
     }
 
     /// What `y` copies on the current screen: the identifier a user would
     /// otherwise retype into the shell they just jumped to.
-    fn yank_target(&self) -> Option<(String, String)> {
+    pub(super) fn yank_target(&self) -> Option<(String, String)> {
         let repo_path = self.current_work_path();
         match self.screen {
             Screen::Diff => {
@@ -887,4 +797,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

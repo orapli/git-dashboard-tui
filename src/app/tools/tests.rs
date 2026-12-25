@@ -18,7 +18,7 @@ fn temp_repo_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn snapshot() -> RepoSnapshot {
+pub(in crate::app) fn snapshot() -> RepoSnapshot {
     RepoSnapshot {
         summary: Summary {
             current_branch: "feature/x".into(),
@@ -481,34 +481,26 @@ fn yank_copies_the_identifier_for_the_selection() {
     );
 }
 
+/// The pane showed the previous commit's author and files under the newly
+/// selected commit's heading until the new details arrived.
 #[test]
-fn uppercase_y_copies_complete_commit_details_with_line_breaks() {
-    let dir = temp_repo_dir("yank-details");
+fn the_commit_pane_never_shows_another_commits_details() {
+    let dir = temp_repo_dir("stale-preview");
     let mut app = app_on_repo(&dir);
-    app.commit_preview = Some(CommitPreview {
-        hash: "abc1234def".into(),
-        header: "commit abc1234def\nAuthor: A\n\n    subject\n\n    body".into(),
-        files: vec![ChangedFile {
-            status: "M".into(),
-            path: "src/main.rs".into(),
-            old_path: None,
-            additions: 3,
-            deletions: 1,
-        }],
-    });
-    crate::clipboard::take_emitted();
-
-    app.handle_key(KeyEvent::from(KeyCode::Char('Y')));
-
-    let expected = concat!(
-        "commit abc1234def\nAuthor: A\n\n    subject\n\n    body",
-        "\n\n[M] +3/-1  src/main.rs"
-    );
-    assert_eq!(
-        crate::clipboard::take_emitted(),
-        Some(crate::clipboard::osc52_sequence(expected))
-    );
-    assert!(app.status.contains("commit details"), "{}", app.status);
+    let render = |app: &App| {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        terminal.draw(|f| crate::ui::draw(f, app)).unwrap();
+        terminal.backend().to_string()
+    };
+    for (hash, visible) in [("other00", false), ("abc1234def", true)] {
+        app.commit_preview = Some(CommitPreview {
+            hash: hash.into(),
+            header: "Author: Someone".into(),
+            files: vec![],
+        });
+        assert_eq!(render(&app).contains("Author: Someone"), visible, "{hash}");
+    }
 }
 
 #[test]

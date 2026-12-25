@@ -468,17 +468,20 @@ SECTIONS = [
             "they appear as <kbd>1</kbd> – <kbd>6</kbd>. <kbd>y</kbd> copies the identifier for "
             "whatever is selected — a commit hash, a branch, a tag, a stash ref, a contributor's "
             "email, a file path — so it does not have to be retyped into the shell you just "
-            "jumped to. It is sent as an OSC 52 sequence, which many terminals ignore by default "
-            "(tmux needs <code>set-clipboard on</code>), so the confirmation says the sequence "
-            "was emitted rather than claiming the clipboard was written.",
+            "jumped to. <kbd>Y</kbd> opens a copy menu on every screen: the screen as shown, a "
+            "whole pane, the current hunk, the selected line, or a single value. macOS writes the "
+            "clipboard with <code>pbcopy</code>. Elsewhere, and over SSH, an OSC 52 sequence is "
+            "sent, which many terminals ignore by default (tmux needs "
+            "<code>set-clipboard on</code>), so the confirmation then says only that it was sent.",
             "<kbd>x</kbd>（このメニューまたは設定画面）で、既定の4つに加えて独自コマンドを6件まで"
             "登録できます。それぞれ名前・コマンド行・終了待機の設定を持ち、<kbd>1</kbd> – "
             "<kbd>6</kbd> として並びます。<kbd>y</kbd> は選択中の対象の識別子 — コミットハッシュ、"
             "ブランチ名、タグ名、stash の参照名、作者のメールアドレス、ファイルパス — を"
-            "コピーするので、移動先のシェルで打ち直す必要がありません。端末へは OSC 52 "
-            "シーケンスとして送るため既定で無視する端末も多く（tmux では "
-            "<code>set-clipboard on</code> が必要）、確認メッセージは書き込み成功ではなく"
-            "「送信した」ことのみを伝えます。"))],
+            "コピーするので、移動先のシェルで打ち直す必要がありません。<kbd>Y</kbd> はどの画面でも"
+            "コピーメニューを開き、表示中の画面、ペイン全体、今の hunk、選択中の1行、個別の値から"
+            "選べます。macOS では <code>pbcopy</code> でクリップボードへ書き込みます。それ以外と "
+            "SSH 接続先では OSC 52 シーケンスを送ります。既定で無視する端末も多いため（tmux では "
+            "<code>set-clipboard on</code> が必要）、このときは「送信した」ことのみを伝えます。"))],
     ),
     (
         "command-line",
@@ -659,10 +662,13 @@ SECTIONS = [
             ("keys", [
                 (t("q / Ctrl+C", "q / Ctrl+C"), t("Quit", "終了")),
                 (t("Esc / h", "Esc / h"), t("Back one screen", "1つ前の画面に戻る")),
+                (t("Y", "Y"), t(
+                    "Copy menu: the screen, a whole pane, the selected line, a hash or a path",
+                    "コピーメニュー（画面、ペイン全体、選択行、ハッシュ、パス）")),
                 (t("v", "v"), t(
-                    "Freeze the frame and release the mouse for terminal drag-selection; "
+                    "Show one pane without borders and release the mouse for drag-selection; "
                     "copy with Cmd+C or Ctrl+Shift+C, then press v/Esc to resume",
-                    "画面を止めてマウスを解放し、端末上でドラッグ選択。Cmd+Cまたは"
+                    "ペインを枠なしで表示してマウスを解放し、ドラッグ選択。Cmd+Cまたは"
                     "Ctrl+Shift+Cでコピーし、v/Escで通常操作へ戻る")),
                 (t("g / G", "g / G"), t("First / last item", "先頭 / 末尾へ")),
                 (t("t / T", "t / T"), t("Open a shell in the repository directory", "リポジトリのディレクトリでシェルを開く")),

@@ -284,7 +284,7 @@ footer a{color:var(--muted)}
 <p>Home・詳細・diffで <kbd>O</kbd> を押し、<kbd>t</kbd>（シェル）、<kbd>e</kbd>（エディタ）、<kbd>l</kbd>（lazygit）、<kbd>g</kbd>（GitUI）を選びます。未導入ツールは明示されるのでPATH上に導入してください。SSHリポジトリのローカルツール起動は非対応です。</p>
 <p>メニューの <kbd>c</kbd> でエディタを設定できます。引数の引用符と <code>{path}</code> に対応し、プレースホルダがなければリポジトリパスを1引数として追加します。端末内エディタは <kbd>w</kbd> で終了待機をオンにします。GUIは既定で待機しません。端末内ツール終了後は表示・入力を復帰し、選択リポジトリを再取得します。GUIで後から編集した内容は <kbd>r</kbd> で再取得してください。コマンドは絶対パスかPATH上の名前を指定します。</p>
 <p>コマンドはリポジトリルート以外も参照できます。<code>{path}</code> はリポジトリまたは Worktree、<code>{file}</code> は表示中ファイルの絶対パス、<code>{line}</code> は差分が表示している行、<code>{branch}</code> と <code>{hash}</code> は今見ている対象です。<code>code --goto &quot;{file}:{line}&quot;</code> と書けば読んでいた行がそのまま開きます。その画面で値のないプレースホルダがある場合は、空文字に置換せず、どれが欠けているかを示して起動を中止します。引数が1つ消えると後ろの引数がその位置にずれ込み、空文字ではツールが黙って別のものを開いてしまうためです。置換する値は登録しただけのリポジトリ由来のテキストなので、制御文字を含む値や引数を <code>-</code> で始めてしまう値は拒否し、プレースホルダが実行ファイル名になることもありません。</p>
-<p><kbd>x</kbd>（このメニューまたは設定画面）で、既定の4つに加えて独自コマンドを6件まで登録できます。それぞれ名前・コマンド行・終了待機の設定を持ち、<kbd>1</kbd> – <kbd>6</kbd> として並びます。<kbd>y</kbd> は選択中の対象の識別子 — コミットハッシュ、ブランチ名、タグ名、stash の参照名、作者のメールアドレス、ファイルパス — をコピーするので、移動先のシェルで打ち直す必要がありません。端末へは OSC 52 シーケンスとして送るため既定で無視する端末も多く（tmux では <code>set-clipboard on</code> が必要）、確認メッセージは書き込み成功ではなく「送信した」ことのみを伝えます。</p>
+<p><kbd>x</kbd>（このメニューまたは設定画面）で、既定の4つに加えて独自コマンドを6件まで登録できます。それぞれ名前・コマンド行・終了待機の設定を持ち、<kbd>1</kbd> – <kbd>6</kbd> として並びます。<kbd>y</kbd> は選択中の対象の識別子 — コミットハッシュ、ブランチ名、タグ名、stash の参照名、作者のメールアドレス、ファイルパス — をコピーするので、移動先のシェルで打ち直す必要がありません。<kbd>Y</kbd> はどの画面でもコピーメニューを開き、表示中の画面、ペイン全体、今の hunk、選択中の1行、個別の値から選べます。macOS では <code>pbcopy</code> でクリップボードへ書き込みます。それ以外と SSH 接続先では OSC 52 シーケンスを送ります。既定で無視する端末も多いため（tmux では <code>set-clipboard on</code> が必要）、このときは「送信した」ことのみを伝えます。</p>
 </section>
 <section id="command-line">
 <h2>スクリプト・プロンプトから使う<a href="#command-line" aria-label="link">#</a></h2>
@@ -321,7 +321,8 @@ git-dashboard-tui . --json | jq .repositories[0].conflicts</code></pre>
 <table><thead><tr><th>キー</th><th>動作</th></tr></thead><tbody>
 <tr><td class="k"><kbd>q / Ctrl+C</kbd></td><td>終了</td></tr>
 <tr><td class="k"><kbd>Esc / h</kbd></td><td>1つ前の画面に戻る</td></tr>
-<tr><td class="k"><kbd>v</kbd></td><td>画面を止めてマウスを解放し、端末上でドラッグ選択。Cmd+CまたはCtrl+Shift+Cでコピーし、v/Escで通常操作へ戻る</td></tr>
+<tr><td class="k"><kbd>Y</kbd></td><td>コピーメニュー（画面、ペイン全体、選択行、ハッシュ、パス）</td></tr>
+<tr><td class="k"><kbd>v</kbd></td><td>ペインを枠なしで表示してマウスを解放し、ドラッグ選択。Cmd+CまたはCtrl+Shift+Cでコピーし、v/Escで通常操作へ戻る</td></tr>
 <tr><td class="k"><kbd>g / G</kbd></td><td>先頭 / 末尾へ</td></tr>
 <tr><td class="k"><kbd>t / T</kbd></td><td>リポジトリのディレクトリでシェルを開く</td></tr>
 </tbody></table>

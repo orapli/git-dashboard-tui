@@ -24,6 +24,8 @@ app_description: "A dashboard for visualizing Git repository commits, branches, 
 app_title: "Git Repository Analysis Dashboard"
 appearance: "Appearance"
 apply_stash: "Apply"
+stash_changed: "The stash list has changed. Check the reloaded list and try again."
+loading_log: "Loading log..."
 back_to_dashboard: "Back to Dashboard"
 back_to_home: "Back to Home"
 binary_file_no_diff: "Binary file, cannot display diff"

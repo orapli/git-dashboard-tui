@@ -65,23 +65,43 @@ pub fn fetch_repository(repo_path: &Path, lang: Language) -> Result<String, Stri
 // Helper to format file sizes
 
 pub fn get_stash_list(repo_path: &Path) -> Result<Vec<StashEntry>, String> {
-    let output = run_git_cmd(repo_path, &["stash", "list", "--format=%gd|%cr|%an|%s"])?;
+    let output = run_git_cmd(repo_path, &["stash", "list", "--format=%gd|%H|%cr|%an|%s"])?;
     let mut stashes = Vec::new();
     for line in output.lines() {
         if line.trim().is_empty() {
             continue;
         }
-        let parts: Vec<&str> = line.splitn(4, '|').collect();
-        if parts.len() == 4 {
+        let parts: Vec<&str> = line.splitn(5, '|').collect();
+        if parts.len() == 5 {
             stashes.push(StashEntry {
                 ref_name: parts[0].trim().to_string(),
-                date_relative: parts[1].trim().to_string(),
-                author: parts[2].trim().to_string(),
-                message: parts[3].trim().to_string(),
+                hash: parts[1].trim().to_string(),
+                date_relative: parts[2].trim().to_string(),
+                author: parts[3].trim().to_string(),
+                message: parts[4].trim().to_string(),
             });
         }
     }
     Ok(stashes)
+}
+
+/// Refuse to act on `ref_name` unless it still names the stash the user was
+/// looking at. The list on screen goes stale the moment a stash is pushed or
+/// dropped (a second `d` before the reload lands is enough), and dropping
+/// whatever now sits at that position would destroy the wrong work.
+pub fn verify_stash(
+    repo_path: &Path,
+    ref_name: &str,
+    expected_hash: &str,
+    lang: Language,
+) -> Result<(), String> {
+    check_safe_ref(ref_name)?;
+    let current = run_git_cmd(repo_path, &["rev-parse", "--verify", ref_name]);
+    if !expected_hash.is_empty() && current.is_ok_and(|h| h.trim() == expected_hash) {
+        Ok(())
+    } else {
+        Err(crate::i18n::t(lang, "stash_changed").to_string())
+    }
 }
 
 pub fn apply_stash(repo_path: &Path, ref_name: &str) -> Result<String, String> {

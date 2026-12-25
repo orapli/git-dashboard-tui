@@ -1,3 +1,4 @@
+pub mod copy;
 pub mod finder;
 pub mod handlers;
 pub mod helpers;
@@ -7,6 +8,7 @@ pub mod types;
 pub mod worker;
 pub mod workspace;
 
+pub use copy::*;
 pub use finder::*;
 pub use helpers::*;
 pub use types::*;
@@ -140,6 +142,14 @@ pub struct App {
     /// Releases terminal mouse reporting and freezes the rendered frame so
     /// the terminal itself can drag-select arbitrary text for copying.
     pub text_selection_mode: bool,
+    /// The pane text-selection mode shows instead of the screen. `None` on a
+    /// screen without panes, whose frame is frozen as it is.
+    pub selection_view: Option<SelectionView>,
+    /// The frozen frame changed and has to be drawn once more.
+    pub selection_redraw: bool,
+    pub copy_menu: Option<CopyMenu>,
+    /// Size of the last frame, for copying the screen as it is shown.
+    pub frame_size: std::cell::Cell<(u16, u16)>,
     pub tag_base: Option<String>,
     pub tag_target: Option<String>,
     pub commit_base: Option<String>,
@@ -307,6 +317,10 @@ impl App {
             error: None,
             should_quit: false,
             text_selection_mode: false,
+            selection_view: None,
+            selection_redraw: false,
+            copy_menu: None,
+            frame_size: std::cell::Cell::new((0, 0)),
             tag_base: None,
             tag_target: None,
             commit_base: None,
@@ -742,6 +756,15 @@ impl App {
         }
     }
 
+    /// What exactly the pending confirmation would act on, when the question
+    /// itself has no room to say so.
+    pub fn confirm_detail(&self) -> Option<&str> {
+        match &self.confirm {
+            Some(Confirm::DropStash { label, .. }) => Some(label),
+            _ => None,
+        }
+    }
+
     pub fn filtered_home(&self) -> Vec<usize> {
         let mut idx =
             filter_repo_indices(&self.repos, &self.home_filter, self.group_filter.as_deref());
@@ -774,11 +797,18 @@ impl App {
     pub fn footer_hints(&self) -> Vec<(String, String)> {
         let pair = |k: &str, en: &str, ja: &str| (k.to_string(), self.tt(en, ja));
         if self.text_selection_mode {
-            return vec![
+            let mut h = vec![
                 pair("drag", "select text", "文字を選択"),
                 pair("Cmd+C/Ctrl+Shift+C", "copy in terminal", "端末でコピー"),
                 pair("v/Esc", "resume mouse", "マウス操作へ戻る"),
             ];
+            if let Some(view) = &self.selection_view {
+                h.push(pair("j/k", "scroll", "スクロール"));
+                if view.panes.len() > 1 {
+                    h.push(pair("tab", "next pane", "次のペイン"));
+                }
+            }
+            return h;
         }
         if self.screen == Screen::Repo && self.is_commit_filtering() {
             return vec![
@@ -837,7 +867,7 @@ impl App {
                 pair("m", "note", "メモ"),
                 pair("[/]", "errors", "取得失敗"),
                 pair("Enter/O", "open tools", "ツールで開く"),
-                pair("y", "copy", "コピー"),
+                pair("y/Y", "copy/menu", "コピー/メニュー"),
                 pair("t", "shell", "シェル"),
                 pair("r", "reload", "再読込"),
                 pair("Esc", "Home", "Home"),
@@ -849,7 +879,7 @@ impl App {
                 pair("/", "filter", "絞込"),
                 pair("t", "shell", "シェル"),
                 pair("O", "open tools", "ツールで開く"),
-                pair("y", "copy", "コピー"),
+                pair("y/Y", "copy/menu", "コピー/メニュー"),
                 pair("P/F", "pull/fetch all", "一括P/F"),
                 pair("M", "members", "横断メンバー"),
                 pair("S", "search commits", "コミット検索"),
@@ -870,7 +900,6 @@ impl App {
                         pair("enter", "diff", "diff"),
                         pair("i", "builtin", "内蔵"),
                         pair("PgUp/Dn", "preview", "詳細スクロール"),
-                        pair("Y", "copy details", "詳細コピー"),
                     ],
                     RepoTab::Branches => vec![pair("enter", "log", "ログ")],
                     RepoTab::Tags => vec![
@@ -888,7 +917,7 @@ impl App {
                     ],
                     RepoTab::Worktrees => vec![pair("enter/t", "shell", "シェル起動")],
                 });
-                h.push(pair("y", "copy", "コピー"));
+                h.push(pair("y/Y", "copy/menu", "コピー/メニュー"));
                 h.push(pair("v", "select text", "文字選択"));
                 h.push(pair("t", "shell", "シェル"));
                 h.push(pair("r", "reload", "再読込"));
@@ -920,7 +949,7 @@ impl App {
                     pair("b", "blame", "blame"),
                     pair("t", "shell", "シェル"),
                     pair("O", "open tools", "ツールで開く"),
-                    pair("y", "copy", "コピー"),
+                    pair("y/Y", "copy/menu", "コピー/メニュー"),
                     pair("v", "select text", "文字選択"),
                     pair("?", "help", "ヘルプ"),
                     pair("esc", "back", "戻る"),
@@ -957,6 +986,7 @@ impl App {
                 pair("space/t", "active", "在籍切替"),
                 pair("m", "filter active", "在籍のみ"),
                 pair("T", "shell", "シェル"),
+                pair("Y", "copy menu", "コピーメニュー"),
                 pair("?", "help", "ヘルプ"),
                 pair("esc", "back", "戻る"),
                 pair("q", "quit", "終了"),
@@ -999,6 +1029,7 @@ impl App {
                     "author: path: since: until:",
                 ),
                 pair("enter", "open commit", "コミットを開く"),
+                pair("Y", "copy menu", "コピーメニュー"),
                 pair("?", "help", "ヘルプ"),
                 pair("esc", "back", "戻る"),
                 pair("q", "quit", "終了"),
@@ -1007,6 +1038,7 @@ impl App {
             Screen::Log => vec![
                 pair("j/k", "scroll", "スクロール"),
                 pair("/", "find", "検索"),
+                pair("Y", "copy menu", "コピーメニュー"),
                 pair("?", "help", "ヘルプ"),
                 pair("esc", "back", "戻る"),
                 pair("q", "quit", "終了"),
@@ -1167,17 +1199,19 @@ impl App {
             self.handle_tool_menu(key);
             return;
         }
+        if self.copy_menu.is_some() {
+            self.handle_copy_menu(key);
+            return;
+        }
         if self.handle_navigation_popup(key) {
             return;
         }
         if self.text_selection_mode {
-            if matches!(key.code, KeyCode::Char('v') | KeyCode::Esc) {
-                self.text_selection_mode = false;
-            }
+            self.handle_text_selection(key);
             return;
         }
         if key.code == KeyCode::Char('v') {
-            self.text_selection_mode = true;
+            self.start_text_selection();
             return;
         }
         // Copying the identifier under the cursor is a hand-off, not a
@@ -1192,11 +1226,8 @@ impl App {
             self.yank_current();
             return;
         }
-        if key.code == KeyCode::Char('Y')
-            && self.screen == Screen::Repo
-            && self.repo_tab == RepoTab::Commits
-        {
-            self.yank_commit_details();
+        if key.code == KeyCode::Char('Y') {
+            self.open_copy_menu();
             return;
         }
         if key.code == KeyCode::Char('O')
@@ -1208,6 +1239,10 @@ impl App {
             if let Some(path) = self.current_work_path() {
                 self.open_tool_menu(path);
             }
+            return;
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.should_quit = true;
             return;
         }
         if self.screen == Screen::Help {
@@ -1234,9 +1269,7 @@ impl App {
             self.handle_repo_finder(key);
             return;
         }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
-            || key.code == KeyCode::Char('q')
-        {
+        if key.code == KeyCode::Char('q') {
             self.should_quit = true;
             return;
         }
@@ -1501,7 +1534,9 @@ impl App {
                     Some(Confirm::DropStash {
                         repo_idx,
                         stash_ref,
-                    }) => self.drop_stash(repo_idx, stash_ref),
+                        stash_hash,
+                        ..
+                    }) => self.drop_stash(repo_idx, stash_ref, stash_hash),
                     None => {}
                 }
             }
@@ -1609,7 +1644,7 @@ impl App {
                         if buf.trim().is_empty() {
                             return;
                         }
-                        let path = expand_user_path(&buf);
+                        let path = resolve_user_path(&buf);
                         self.open_repo_finder(Some(path));
                     }
                     Some(InputKind::AddRepo) => self.add_repo_from_path(&buf),
@@ -1889,6 +1924,8 @@ impl App {
                     self.confirm = Some(Confirm::DropStash {
                         repo_idx: idx,
                         stash_ref: st.ref_name.clone(),
+                        stash_hash: st.hash.clone(),
+                        label: format!("{}: {}", st.ref_name, st.message),
                     });
                 }
             }
@@ -2721,11 +2758,19 @@ impl App {
     }
 
     fn reload_repo(&mut self, idx: usize) {
+        if idx < self.repos.len() {
+            self.status = self.t("analyzing_repo_data");
+        }
+        self.reload_repo_quietly(idx);
+    }
+
+    /// Reload without touching the status line, for a reload the user did not
+    /// ask for: the line is showing the result of what they did ask for.
+    fn reload_repo_quietly(&mut self, idx: usize) {
         let Some(repo) = self.repos.get(idx) else {
             return;
         };
         self.repo_loading = true;
-        self.status = self.t("analyzing_repo_data");
         self.send_job(Job::LoadRepo {
             index: idx,
             path: repo.path.clone(),
@@ -2791,7 +2836,7 @@ impl App {
                 let name = item.and_then(|i| data?.branches.get(i).map(|b| b.name.clone()));
                 let path = self.repos.get(idx).map(|r| r.path.clone());
                 if let (Some(name), Some(path)) = (name, path) {
-                    self.status = self.tt("Loading log...", "ログを読み込み中...");
+                    self.status = self.t("loading_log");
                     self.send_job(Job::LoadBranchLog { path, branch: name });
                 }
             }
@@ -2973,6 +3018,7 @@ impl App {
             base: diff.base.clone(),
             target: diff.target.clone(),
             file: file.path.clone(),
+            old_file: file.old_path.clone(),
             three_dot: diff.three_dot,
             ignore_whitespace: self.prefs.diff_ignore_whitespace,
             full: self.prefs.diff_full_file,
@@ -3595,7 +3641,7 @@ impl App {
         if path_str.trim().is_empty() {
             return;
         }
-        let path = expand_user_path(path_str);
+        let path = resolve_user_path(path_str);
         if !git::is_git_repo(&path) {
             if path.is_dir() {
                 self.open_repo_finder(Some(path));
@@ -4183,10 +4229,12 @@ impl App {
         let Some(data) = self.repo_data.as_ref() else {
             return;
         };
-        let stash_ref = self
-            .selected_item_index()
-            .and_then(|i| data.stashes.get(i).map(|st| st.ref_name.clone()));
-        let Some(stash_ref) = stash_ref else {
+        let stash = self.selected_item_index().and_then(|i| {
+            data.stashes
+                .get(i)
+                .map(|st| (st.ref_name.clone(), st.hash.clone()))
+        });
+        let Some((stash_ref, stash_hash)) = stash else {
             return;
         };
         let Some(repo) = self.repos.get(idx) else {
@@ -4196,16 +4244,20 @@ impl App {
         self.send_job(Job::StashApply {
             path: repo.path.clone(),
             stash_ref,
+            stash_hash,
+            lang: self.prefs.language,
         });
     }
 
-    fn drop_stash(&mut self, repo_idx: usize, stash_ref: String) {
+    fn drop_stash(&mut self, repo_idx: usize, stash_ref: String, stash_hash: String) {
         let Some(repo) = self.repos.get(repo_idx) else {
             return;
         };
         self.send_job(Job::StashDrop {
             path: repo.path.clone(),
             stash_ref,
+            stash_hash,
+            lang: self.prefs.language,
         });
     }
 
@@ -4220,6 +4272,18 @@ impl App {
             Language::Japanese => Language::English,
         };
         self.persist_prefs();
+    }
+
+    /// Clear the status line only if it still shows the progress message
+    /// `key` (in either language — it can be switched mid-load), so finishing
+    /// background work never erases the answer to a keypress.
+    fn clear_progress(&mut self, key: &str) {
+        if [Language::English, Language::Japanese]
+            .iter()
+            .any(|&lang| self.status == i18n::t(lang, key))
+        {
+            self.status.clear();
+        }
     }
 
     #[cfg(test)]
@@ -4312,15 +4376,16 @@ impl App {
                     return;
                 }
                 *newest = seq;
+                // The new values can re-sort or shrink the list, so remember
+                // which repository the cursor is on, not which line.
+                let selected = self.filtered_home().get(self.home_selected).copied();
                 match row {
                     Ok(r) => {
                         if let Some(repo) = self.repos.get(index) {
                             save_home_cache(&repo.path, &r);
                         }
                         self.home_rows.insert(index, r);
-                        if self.screen == Screen::Home {
-                            self.status.clear();
-                        }
+                        self.clear_progress("analyzing");
                     }
                     Err(e) => {
                         // A registration that cannot be read is a state, not
@@ -4347,20 +4412,42 @@ impl App {
                 // out from under the cursor — most visibly with the `n`
                 // (needs-attention) filter, where a background refresh can
                 // resolve a repo and shrink the list with no user action.
-                self.home_selected = clamp_index(self.home_selected, self.filtered_home().len());
+                let visible = self.filtered_home();
+                self.home_selected = selected
+                    .and_then(|repo| visible.iter().position(|&i| i == repo))
+                    .unwrap_or_else(|| clamp_index(self.home_selected, visible.len()));
             }
             Msg::RepoLoaded { index, data } => {
                 if self.repo_index != Some(index) {
+                    // The user left before it finished. Nothing else will
+                    // clear these, and Home would go on claiming to be busy.
+                    if self.repo_index.is_none() {
+                        self.repo_loading = false;
+                        self.clear_progress("analyzing_repo_data");
+                    }
                     return;
                 }
                 self.repo_loading = false;
+                self.clear_progress("analyzing_repo_data");
                 match *data {
                     Ok(snap) => {
-                        self.status.clear();
+                        // Stay on the same commit when new ones arrive above
+                        // it — except at the top, which means "the newest".
+                        let commit = (self.repo_tab == RepoTab::Commits && self.list_selected > 0)
+                            .then(|| self.repo_data.as_ref()?.commits.get(self.list_selected))
+                            .flatten()
+                            .map(|c| c.hash.clone());
                         if let Some(repo) = self.repos.get(index) {
                             save_tui_cache(&repo.path, &snap);
                         }
                         self.repo_data = Some(snap);
+                        let visible = self.visible_indices();
+                        self.list_selected = commit
+                            .and_then(|hash| {
+                                let commits = &self.repo_data.as_ref()?.commits;
+                                visible.iter().position(|&i| commits[i].hash == hash)
+                            })
+                            .unwrap_or_else(|| clamp_index(self.list_selected, visible.len()));
                         if self.repo_tab == RepoTab::Commits {
                             self.request_commit_preview();
                         }
@@ -4486,20 +4573,27 @@ impl App {
                 text,
                 repo_index,
             } => {
-                if !ok {
-                    self.error = Some(text);
-                    return;
-                }
                 // The result of an operation the user started, so it retires
                 // whatever error was standing in the footer — otherwise a
                 // single broken registration hides every pull's outcome.
-                self.post_status(text);
-                if let Some(idx) = self.repo_index {
-                    self.reload_repo(idx);
-                } else if let Some(idx) = repo_index {
-                    self.refresh_home_row(idx);
+                if ok {
+                    self.post_status(text);
                 } else {
+                    self.status.clear();
+                    self.error = Some(text);
+                }
+                // Reload after a failure too: a conflicting `stash apply` or
+                // `pull` fails having already changed the working tree, and
+                // the row would go on hiding the conflict.
+                if let Some(idx) = repo_index.or(self.repo_index) {
+                    self.refresh_home_row(idx);
+                    if self.repo_index == Some(idx) {
+                        self.reload_repo_quietly(idx);
+                    }
+                } else if ok {
+                    let outcome = std::mem::take(&mut self.status);
                     self.refresh_home();
+                    self.status = outcome;
                 }
             }
             Msg::CommitSearchLoaded {
@@ -4540,8 +4634,10 @@ impl App {
                 }
                 self.global_members_loading = false;
                 self.global_members = list;
-                self.global_member_selected =
-                    clamp_index(self.global_member_selected, self.global_members.len());
+                self.global_member_selected = clamp_index(
+                    self.global_member_selected,
+                    self.filtered_global_members().len(),
+                );
                 self.global_member_repo_selected = 0;
                 self.status.clear();
             }
@@ -4560,7 +4656,20 @@ impl App {
                     files: files.unwrap_or_default(),
                 });
             }
-            Msg::LogLoaded { title, body } => match body {
+            // The user has moved on: opening the log now would pull them off
+            // whatever they are doing, onto a screen whose Esc leads to a
+            // repository that may no longer be open.
+            Msg::LogLoaded { path, .. }
+                if self.screen != Screen::Repo
+                    || self.repo_tab != RepoTab::Branches
+                    || self
+                        .repo_index
+                        .and_then(|i| self.repos.get(i))
+                        .is_none_or(|r| r.path != path) =>
+            {
+                self.clear_progress("loading_log");
+            }
+            Msg::LogLoaded { title, body, .. } => match body {
                 Ok(raw) => {
                     self.status.clear();
                     self.log = Some(LogView {
@@ -4578,7 +4687,10 @@ impl App {
                     });
                     self.screen = Screen::Log;
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    self.clear_progress("loading_log");
+                    self.error = Some(e);
+                }
             },
         }
     }

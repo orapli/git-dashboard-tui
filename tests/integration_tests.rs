@@ -283,6 +283,62 @@ fn test_integration_stash_workflow() {
     assert_eq!(stashes_after.len(), 0);
 }
 
+/// `stash@{0}` is a position. After a drop it names the next stash, so acting
+/// on a stale list must be refused rather than destroying that one.
+#[test]
+fn test_integration_a_stale_stash_reference_is_refused() {
+    use git_dashboard_tui::config::Language;
+    use git_dashboard_tui::git::verify_stash;
+    let repo = TempRepo::new("stash_stale");
+    repo.write_file("file.txt", "Base\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "Base"]);
+    for name in ["first", "second"] {
+        repo.write_file("file.txt", name);
+        repo.git(&["stash", "push", "-m", name]);
+    }
+    let seen = get_stash_list(&repo.path).unwrap().remove(0);
+    assert!(seen.message.contains("second"));
+    let check = || verify_stash(&repo.path, &seen.ref_name, &seen.hash, Language::English);
+    assert!(check().is_ok());
+    drop_stash(&repo.path, &seen.ref_name).unwrap();
+    assert!(check().is_err(), "stash@{{0}} is now the first stash");
+}
+
+#[test]
+fn test_integration_a_renamed_file_diffs_against_its_old_path() {
+    let repo = TempRepo::new("rename_diff");
+    let body: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    repo.write_file("old.txt", &body);
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "Base"]);
+    repo.git(&["mv", "old.txt", "new.txt"]);
+    repo.write_file("new.txt", &format!("{body}extra\n"));
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "Move"]);
+
+    let file = get_changed_files(&repo.path, None, "HEAD", false)
+        .unwrap()
+        .remove(0);
+    let diff = git_dashboard_tui::git::get_moved_file_diff(
+        &repo.path,
+        None,
+        "HEAD",
+        (&file.path, file.old_path.as_deref()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    let added: Vec<_> = diff
+        .rows
+        .iter()
+        .filter(|r| r.kind == DiffRowKind::Added)
+        .filter_map(|r| r.right_text.as_deref())
+        .collect();
+    assert_eq!(added, ["extra"]);
+}
+
 #[test]
 fn test_integration_repo_finder_and_batch_scan() {
     let scan_root = std::env::temp_dir().join(format!(
@@ -847,4 +903,61 @@ fn untracked_and_unborn_work_is_visible_without_changing_the_index() {
         .all(|r| r.kind != DiffRowKind::Added)
     );
     assert!(get_changed_files(&repo.path.join("missing"), None, WORKING_TREE, false).is_err());
+}
+
+/// `git branch --format=%(refname:short)` calls `origin/HEAD` plain `origin`,
+/// and only `origin/` was recognised as remote.
+#[test]
+fn test_integration_branches_tell_remotes_apart() {
+    let repo = TempRepo::new("branches_remotes");
+    repo.write_file("f", "x");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "Base"]);
+    repo.git(&["branch", "origin/local"]);
+    for name in ["origin", "team"] {
+        repo.git(&["update-ref", &format!("refs/remotes/{name}/main"), "HEAD"]);
+        repo.git(&[
+            "symbolic-ref",
+            &format!("refs/remotes/{name}/HEAD"),
+            &format!("refs/remotes/{name}/main"),
+        ]);
+    }
+    repo.git(&["checkout", "--detach"]);
+    let mut found: Vec<_> = get_branches(&repo.path)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.name, b.is_remote))
+        .collect();
+    found.sort();
+    let expected = [
+        ("main", false),
+        ("origin/local", false),
+        ("origin/main", true),
+        ("team/main", true),
+    ];
+    assert_eq!(found, expected.map(|(n, r)| (n.to_string(), r)));
+}
+
+#[test]
+fn test_integration_diff_paths_are_literal_and_from_the_top() {
+    let repo = TempRepo::new("diff_paths");
+    repo.write_file("base", "x");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "Base"]);
+    repo.write_file("app/[id]/page", "wanted\n");
+    repo.write_file("app/i/page", "other\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "Pages"]);
+    // Also from a subdirectory, which can be registered on its own.
+    for root in [repo.path.clone(), repo.path.join("app")] {
+        let diff =
+            get_file_diff(&root, None, "HEAD", "app/[id]/page", false, false, false).unwrap();
+        let added: Vec<_> = diff
+            .rows
+            .iter()
+            .filter(|r| r.kind == DiffRowKind::Added)
+            .filter_map(|r| r.right_text.as_deref())
+            .collect();
+        assert_eq!(added, ["wanted"], "{}", root.display());
+    }
 }

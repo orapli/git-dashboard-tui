@@ -289,7 +289,13 @@ pub enum SettingsTab {
 pub enum Confirm {
     DeleteRepo(usize),
     DeleteMember(usize),
-    DropStash { repo_idx: usize, stash_ref: String },
+    DropStash {
+        repo_idx: usize,
+        stash_ref: String,
+        stash_hash: String,
+        /// Reference and message, so the question names its victim.
+        label: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,6 +401,8 @@ pub enum Job {
         base: Option<String>,
         target: String,
         file: String,
+        /// Pre-rename path, so the diff is of the rename and not of a new file.
+        old_file: Option<String>,
         three_dot: bool,
         ignore_whitespace: bool,
         full: bool,
@@ -431,10 +439,14 @@ pub enum Job {
     StashApply {
         path: PathBuf,
         stash_ref: String,
+        stash_hash: String,
+        lang: Language,
     },
     StashDrop {
         path: PathBuf,
         stash_ref: String,
+        stash_hash: String,
+        lang: Language,
     },
     LoadBranchLog {
         path: PathBuf,
@@ -547,6 +559,8 @@ pub enum Msg {
         repo_index: Option<usize>,
     },
     LogLoaded {
+        /// Repository the log was read from, so a late one can be dropped.
+        path: PathBuf,
         title: String,
         body: Result<String, String>,
     },

@@ -80,8 +80,10 @@ pub const GIT_CONFIG_ARGS: &[&str] = &[
     "diff.color=never",
     "log.showSignature=false",
     // Executable hooks reachable from read-only commands:
-    "core.fsmonitor=",             // spawned by `git status`
-    "core.sshCommand=ssh",         // spawned by any remote operation
+    "core.fsmonitor=", // spawned by `git status`
+    // Spawned by any remote operation. Without BatchMode, ssh asks for a
+    // passphrase or a host key on /dev/tty — over the UI, taking its keys.
+    "core.sshCommand=ssh -o BatchMode=yes",
     "uploadpack.packObjectsHook=", // spawned while serving a fetch
     "protocol.ext.allow=never",    // `ext::<command>` submodule/remote URLs
 ];

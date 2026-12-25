@@ -115,6 +115,19 @@ pub fn expand_user_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+/// [`expand_user_path`], made absolute so it can be stored: a relative path in
+/// config.json only works from the directory it was typed in. Absolute input is
+/// kept as typed (no symlink resolution), and so are `ssh://` locators.
+pub fn resolve_user_path(raw: &str) -> PathBuf {
+    let path = expand_user_path(raw);
+    if path.is_absolute() || path.to_string_lossy().starts_with("ssh://") {
+        return path;
+    }
+    path.canonicalize()
+        .or_else(|_| std::path::absolute(&path))
+        .unwrap_or(path)
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

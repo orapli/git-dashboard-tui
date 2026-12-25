@@ -457,7 +457,7 @@ fn test_git_config_args_disable_executable_hooks() {
     // neutralised or adding an untrusted repo becomes code execution.
     for key in [
         "core.fsmonitor=",
-        "core.sshCommand=ssh",
+        "core.sshCommand=ssh -o BatchMode=yes",
         "uploadpack.packObjectsHook=",
         "protocol.ext.allow=never",
     ] {
@@ -1689,4 +1689,27 @@ fn an_unreadable_status_is_a_failed_row_not_a_clean_one() {
     assert!(err.contains("index"), "the reason should survive: {err}");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A removed SQL/Lua `-- comment` reads as `--- comment` in the diff. It was
+/// mistaken for the file header: the line vanished, and every old line number
+/// after it was off by one.
+#[test]
+fn content_that_looks_like_a_diff_header_is_kept() {
+    let rows = parse_unified_diff(
+        "diff --git a/q.sql b/q.sql\nindex 1..2 100644\n--- a/q.sql\n+++ b/q.sql\n\
+         @@ -1,3 +1,3 @@\n--- old note\n+++ counter\n select 1;\n-select 2;\n+select 3;\n",
+    );
+    let removed: Vec<_> = rows
+        .iter()
+        .filter_map(|r| Some((r.left_no?, r.left_text.as_deref()?)))
+        .collect();
+    assert_eq!(
+        removed,
+        vec![(1, "-- old note"), (2, "select 1;"), (3, "select 2;")]
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.right_text.as_deref() == Some("++ counter"))
+    );
 }

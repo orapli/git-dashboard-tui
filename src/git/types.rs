@@ -200,6 +200,10 @@ pub struct FilesReport {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct StashEntry {
     pub ref_name: String,
+    /// The stash commit. `stash@{n}` is a position, not an identity: it names
+    /// a different stash after any push or drop. Empty in older disk caches.
+    #[serde(default)]
+    pub hash: String,
     pub date_relative: String,
     pub author: String,
     pub message: String,

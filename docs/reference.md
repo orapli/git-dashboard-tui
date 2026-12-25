@@ -24,7 +24,8 @@ Covers v0.5.4. [User manual](manual.html) · [README](../README.md)
 | `g` / `G` | Jump to top / bottom of list |
 | `t` | Open `$SHELL` in the current repository<br>(except the Contributors tab, where `t` toggles member status) |
 | `y` | Copy the identifier for the current selection — the commit hash, branch, tag, stash ref, author e-mail, file path, worktree path or repository path, depending on where you are.<br>Home, repository details, the diff view, the worktree view and the tools menu; elsewhere it does nothing |
-| `v` | Enter terminal text-selection mode: the frame freezes and mouse capture is released so text can be selected by dragging. Copy with the terminal's shortcut (`Cmd+C` on macOS, usually `Ctrl+Shift+C` elsewhere), then press `v` or `Esc` to resume |
+| `Y` | Open the copy menu: the screen as shown, a whole pane including the lines out of view, the current diff hunk, the selected line, or a single hash or path. Pick with `1`–`9`, or `j`/`k` and `Enter` |
+| `v` | Enter text-selection mode: the current pane is shown across the full width without borders, and mouse capture is released so text can be selected by dragging. `j`/`k`, `PgUp`/`PgDn` and `g`/`G` scroll, `Tab` switches pane. Copy with the terminal's shortcut (`Cmd+C` on macOS, usually `Ctrl+Shift+C` elsewhere), then press `v` or `Esc` to resume |
 | **Mouse wheel** | Scroll lists, commit logs, diff views, and the help screen |
 | **Mouse click** | Switch tabs or select items directly |
 | **Click a column header** | Sort the Home list by that column; click again to reverse |
@@ -75,7 +76,7 @@ Covers v0.5.4. [User manual](manual.html) · [README](../README.md)
 | | `/` | Find in the commit list; the search row stays visible after Enter |
 | | `n` / `N` | Select next / previous match (wraps) |
 | | `PageUp` / `PageDown` | Scroll the selected commit's full message and changed-file list. The mouse wheel does the same while the pointer is over the Commit pane |
-| | `Y` | Copy the complete Commit pane as multiline text (message, metadata, and changed-file list). Lowercase `y` still copies only the commit hash |
+| | `Y` | The copy menu also offers the complete Commit pane (message, metadata, and changed-file list). Lowercase `y` copies only the commit hash |
 | | `Esc` | Clear the commit find; press again to leave the repository |
 | **Branches** (`3`) | `Enter` | View interactive oneline branch log |
 | **Tags** (`4`) | `Space` / `Enter` | Select tag range / Compare tags |
@@ -206,10 +207,13 @@ See the [manual](manual.html#editor-examples) for command examples and support l
 `y` copies the identifier for whatever is selected: the commit hash in Commits, the branch,
 the tag, the stash ref, the contributor's email address (what `git log --author=` wants), the
 absolute file path in Status and in the Diff view, and otherwise the repository or worktree
-path. It is sent to the terminal as an OSC 52 sequence, which many terminals ignore by default
-(tmux needs `set-clipboard on`), so the confirmation says the sequence was emitted rather than
-claiming the clipboard was written. The payload is stripped of control characters and refused
-above a size limit.
+path. `Y` opens a menu with more to choose from, on every screen.
+
+On macOS both write the system clipboard with `pbcopy`, and the confirmation says so. Over SSH,
+on other systems, or if `pbcopy` fails, the text is sent to the terminal as an OSC 52 sequence,
+which many terminals ignore by default (tmux needs `set-clipboard on`), so the confirmation then
+says the sequence was emitted rather than claiming the clipboard was written; that route refuses
+text over 64 KiB. Control characters are always stripped.
 
 ## Reading the Home row
 

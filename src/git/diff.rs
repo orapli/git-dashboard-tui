@@ -351,6 +351,7 @@ pub fn parse_unified_diff(diff_text: &str) -> Vec<DiffRow> {
     let mut added_buf: Vec<String> = Vec::new();
     let mut removed_start: usize = 0;
     let mut added_start: usize = 0;
+    let mut in_hunk = false;
 
     let flush = |rows: &mut Vec<DiffRow>,
                  removed: &mut Vec<String>,
@@ -424,6 +425,7 @@ pub fn parse_unified_diff(diff_text: &str) -> Vec<DiffRow> {
 
     for line in diff_text.lines() {
         if line.starts_with("@@") {
+            in_hunk = true;
             // Flush pending +/- block before starting a new hunk
             flush(
                 &mut rows,
@@ -460,12 +462,16 @@ pub fn parse_unified_diff(diff_text: &str) -> Vec<DiffRow> {
             continue;
         }
 
-        // Skip diff header lines
+        // Skip diff header lines. `---`/`+++` are headers only *before* the
+        // first hunk: inside one they are content, e.g. a removed SQL or Lua
+        // `-- comment`.
         if line.starts_with("diff ")
-            || line.starts_with("index ")
-            || line.starts_with("--- ")
-            || line.starts_with("+++ ")
+            || (!in_hunk
+                && (line.starts_with("index ")
+                    || line.starts_with("--- ")
+                    || line.starts_with("+++ ")))
         {
+            in_hunk = false;
             flush(
                 &mut rows,
                 &mut removed_buf,
@@ -543,10 +549,33 @@ pub fn get_file_diff(
     full: bool,
     three_dot: bool,
 ) -> Result<FileDiff, String> {
+    get_moved_file_diff(
+        repo_path,
+        base,
+        target,
+        (file_path, None),
+        ignore_whitespace,
+        full,
+        three_dot,
+    )
+}
+
+/// [`get_file_diff`] for a `(path, old_path)` pair. A rename has to name both
+/// sides: limited to the new path alone, git cannot pair them and reports the
+/// whole file as added.
+pub fn get_moved_file_diff(
+    repo_path: &Path,
+    base: Option<&str>,
+    target: &str,
+    (file_path, old_path): (&str, Option<&str>),
+    ignore_whitespace: bool,
+    full: bool,
+    three_dot: bool,
+) -> Result<FileDiff, String> {
     check_safe_ref_opt(base)?;
     check_safe_ref(target)?;
 
-    let mut extra = vec!["--color=never"];
+    let mut extra = vec!["--color=never", "--find-renames"];
     if ignore_whitespace {
         extra.push("-w");
     }
@@ -564,7 +593,14 @@ pub fn get_file_diff(
         if target == WORKING_TREE && untracked_files(repo_path)?.iter().any(|p| p == file_path) {
             untracked_diff(repo_path, file_path, &extra)?
         } else {
-            run_diff(repo_path, base, target, &range, &extra, &[file_path])?
+            // The names are relative to the top level, not to a registered
+            // subdirectory, and `[id].tsx` is a name, not a glob.
+            let specs: Vec<String> = std::iter::once(file_path)
+                .chain(old_path)
+                .map(|p| format!(":(top,literal){p}"))
+                .collect();
+            let paths: Vec<&str> = specs.iter().map(String::as_str).collect();
+            run_diff(repo_path, base, target, &range, &extra, &paths)?
         };
 
     // Match only git's own marker line, not file content that happens to
