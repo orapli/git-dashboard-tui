@@ -306,3 +306,40 @@ fn dropping_a_stash_names_it() {
     press(&mut app, KeyCode::Char('n'));
     assert!(app.confirm_message().is_none());
 }
+
+/// Text left in the terminal's own foreground is black on our dark surface
+/// when the terminal uses a light theme.
+#[test]
+fn menus_and_selection_never_use_the_terminal_default_colors() {
+    use ratatui::style::Color;
+    let assert_colored = |app: &App, what: &str| {
+        let backend = ratatui::backend::TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| crate::ui::draw(f, app)).unwrap();
+        for (i, cell) in terminal.backend().buffer().content.iter().enumerate() {
+            assert!(
+                cell.symbol().trim().is_empty()
+                    || (cell.fg != Color::Reset && cell.bg != Color::Reset),
+                "{what}: {:?} at {},{} has no color",
+                cell.symbol(),
+                i % 100,
+                i / 100
+            );
+        }
+    };
+    let mut app = diff_app();
+    assert_colored(&app, "diff");
+    press(&mut app, KeyCode::Char('Y'));
+    assert!(app.copy_menu.is_some());
+    assert_colored(&app, "copy menu");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('v'));
+    assert!(app.selection_view.is_some());
+    assert_colored(&app, "text selection");
+    press(&mut app, KeyCode::Esc);
+    app.nav_popup = true;
+    assert_colored(&app, "navigation");
+    app.nav_popup = false;
+    app.confirm = Some(Confirm::DeleteRepo(0));
+    assert_colored(&app, "confirmation");
+}

@@ -83,7 +83,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                     Span::raw(format!("{}{count}", item.label)),
                     Span::styled(
                         format!("  {}", first.unwrap_or("").trim()),
-                        Style::default().fg(pal.muted),
+                        Style::default().fg(pal.subtext),
                     ),
                 ]))
             })
@@ -91,7 +91,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         let rect = centered_rect(area, 40, 90, items.len() as u16 + 2);
         frame.render_widget(Clear, rect);
         frame.render_widget(
-            Block::default().style(Style::default().bg(pal.surface)),
+            // Clear also resets the foreground to the terminal's default, which
+            // is black on a light-themed terminal: set both colors.
+            Block::default().style(Style::default().bg(pal.surface).fg(pal.text)),
             rect,
         );
         render_items(
