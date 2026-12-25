@@ -310,7 +310,7 @@ fn dropping_a_stash_names_it() {
 /// Text left in the terminal's own foreground is black on our dark surface
 /// when the terminal uses a light theme.
 #[test]
-fn menus_and_selection_never_use_the_terminal_default_colors() {
+fn screens_and_menus_never_use_the_terminal_default_colors() {
     use ratatui::style::Color;
     let assert_colored = |app: &App, what: &str| {
         let backend = ratatui::backend::TestBackend::new(100, 30);
@@ -333,13 +333,53 @@ fn menus_and_selection_never_use_the_terminal_default_colors() {
     assert!(app.copy_menu.is_some());
     assert_colored(&app, "copy menu");
     press(&mut app, KeyCode::Esc);
-    press(&mut app, KeyCode::Char('v'));
-    assert!(app.selection_view.is_some());
-    assert_colored(&app, "text selection");
-    press(&mut app, KeyCode::Esc);
     app.nav_popup = true;
     assert_colored(&app, "navigation");
     app.nav_popup = false;
     app.confirm = Some(Confirm::DeleteRepo(0));
     assert_colored(&app, "confirmation");
+}
+
+/// The terminal paints the selection and keeps each cell's foreground, so only
+/// its own text color is sure to be readable there.
+#[test]
+fn text_selection_uses_the_terminal_default_colors() {
+    use ratatui::style::Color;
+    let mut app = diff_app();
+    press(&mut app, KeyCode::Char('v'));
+    assert!(app.selection_view.is_some());
+    let backend = ratatui::backend::TestBackend::new(100, 30);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|f| crate::ui::draw(f, &app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    // Row 0 is the title; the last rows are the footer.
+    for y in 1..25 {
+        for x in 0..100 {
+            let cell = &buffer[(x, y)];
+            assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset), "{x},{y}");
+        }
+    }
+}
+
+/// Terminals extend the last row's background into the window padding, so it
+/// has to match the screen, not the hint bar, or the bar looks notched.
+#[test]
+fn the_message_row_has_the_screen_background() {
+    let mut app = diff_app();
+    app.error = Some("boom".into());
+    let mut check = |what: &str| {
+        let backend = ratatui::backend::TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| crate::ui::draw(f, &app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 29)].symbol(), "b", "{what}");
+        for x in 0..100 {
+            assert_eq!(buffer[(x, 29)].bg, buffer[(99, 0)].bg, "{what} {x}");
+            assert_ne!(buffer[(x, 28)].bg, buffer[(x, 29)].bg, "{what} {x}");
+        }
+        press(&mut app, KeyCode::Char('v'));
+        app.error = Some("boom".into());
+    };
+    check("normal");
+    check("text selection");
 }

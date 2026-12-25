@@ -16,8 +16,6 @@ pub struct CopyPane {
     /// The row under the cursor, or the first one in view for a pane that
     /// scrolls instead of selecting.
     pub current: usize,
-    /// Rows are diff lines, whose first character says added or removed.
-    pub is_diff: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -96,7 +94,6 @@ impl App {
             current: current.min(rows.len().saturating_sub(1)),
             title,
             rows,
-            is_diff: false,
         };
         let mut panes = match self.screen {
             Screen::Home => {
@@ -276,7 +273,6 @@ impl App {
             title,
             rows: visible.iter().map(|&i| row(i)).collect(),
             current: self.list_selected.min(visible.len().saturating_sub(1)),
-            is_diff: false,
         };
         match self.repo_tab {
             RepoTab::Status => {
@@ -363,14 +359,12 @@ impl App {
             title: self.tt("Changed files", "変更ファイル一覧"),
             rows: diff.files.iter().map(file_row).collect(),
             current: diff.file_idx,
-            is_diff: false,
         };
         let path = diff.files.get(diff.file_idx).map_or("", |f| &f.path);
         let content = CopyPane {
             title: format!("{} {path}", self.tt("Diff", "差分")),
             rows: diff.lines.iter().map(|l| l.text.clone()).collect(),
             current: diff.scroll,
-            is_diff: true,
         };
         if self.focus == FocusPane::List {
             vec![files, content]

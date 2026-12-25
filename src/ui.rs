@@ -176,6 +176,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 /// Text-selection mode: one pane across the full width with nothing beside
 /// it, so a drag picks up neither borders nor the neighbouring pane.
+///
+/// The body uses the terminal's own colors, not the palette: the terminal
+/// draws the selection by swapping only the background, so our light text
+/// vanished under a light theme's selection color.
 fn draw_selection(frame: &mut Frame, app: &App, view: &SelectionView, area: Rect, pal: Palette) {
     let pane = &view.panes[view.pane];
     let title = format!(
@@ -193,15 +197,11 @@ fn draw_selection(frame: &mut Frame, app: &App, view: &SelectionView, area: Rect
         if lines.len() >= height {
             break;
         }
-        let color = match row.chars().next() {
-            Some('+') if pane.is_diff => pal.green,
-            Some('-') if pane.is_diff => pal.red,
-            _ => pal.text,
-        };
         for part in wrap_columns(row, area.width.max(1) as usize) {
-            lines.push(Line::styled(part, Style::default().fg(color)));
+            lines.push(Line::raw(part));
         }
     }
+    frame.render_widget(Clear, area);
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -495,10 +495,16 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
     } else {
         msg.to_string()
     };
-    frame.render_widget(
-        Paragraph::new(msg).style(Style::default().fg(color).bg(pal.surface)),
-        rows[wrapped.len()],
-    );
+    // Terminals extend the last row's background into the window padding. In
+    // the hint bar's color it jutted out past the bar on both sides, so this
+    // row matches the screen above the bar instead.
+    let style = match (&app.selection_view, &app.error) {
+        (None, _) => Style::default().fg(color).bg(pal.bg),
+        // Text selection shows the terminal's own background: see there.
+        (Some(_), Some(_)) => Style::reset().fg(ratatui::style::Color::Red),
+        (Some(_), None) => Style::reset(),
+    };
+    frame.render_widget(Paragraph::new(msg).style(style), rows[wrapped.len()]);
 }
 
 fn draw_workspace(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {

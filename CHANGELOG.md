@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message, metadata and changed-file list. `y` still copies the one identifier directly.
 - **`v` shows the current pane across the full width without borders** and releases the mouse,
   so a terminal drag-selection picks up nothing else. `j`/`k` scroll, `Tab` switches pane, and
-  `v` or `Esc` resumes normal operation.
+  `v` or `Esc` resumes normal operation. The text uses the terminal's own colors, so it stays
+  readable under the terminal's selection color.
 - **Copies on macOS go through `pbcopy`**, which works in every terminal, confirms success and
   has no 64 KiB limit. Over SSH and on other systems OSC 52 is used as before.
 - The stash drop confirmation names the stash.

@@ -25,7 +25,7 @@ Covers v0.5.4. [User manual](manual.html) · [README](../README.md)
 | `t` | Open `$SHELL` in the current repository<br>(except the Contributors tab, where `t` toggles member status) |
 | `y` | Copy the identifier for the current selection — the commit hash, branch, tag, stash ref, author e-mail, file path, worktree path or repository path, depending on where you are.<br>Home, repository details, the diff view, the worktree view and the tools menu; elsewhere it does nothing |
 | `Y` | Open the copy menu: the screen as shown, a whole pane including the lines out of view, the current diff hunk, the selected line, or a single hash or path. Pick with `1`–`9`, or `j`/`k` and `Enter` |
-| `v` | Enter text-selection mode: the current pane is shown across the full width without borders, and mouse capture is released so text can be selected by dragging. `j`/`k`, `PgUp`/`PgDn` and `g`/`G` scroll, `Tab` switches pane. Copy with the terminal's shortcut (`Cmd+C` on macOS, usually `Ctrl+Shift+C` elsewhere), then press `v` or `Esc` to resume |
+| `v` | Enter text-selection mode: the current pane is shown across the full width without borders, and mouse capture is released so text can be selected by dragging. The text uses the terminal's own colors so it stays readable while selected. `j`/`k`, `PgUp`/`PgDn` and `g`/`G` scroll, `Tab` switches pane. Copy with the terminal's shortcut (`Cmd+C` on macOS, usually `Ctrl+Shift+C` elsewhere), then press `v` or `Esc` to resume |
 | **Mouse wheel** | Scroll lists, commit logs, diff views, and the help screen |
 | **Mouse click** | Switch tabs or select items directly |
 | **Click a column header** | Sort the Home list by that column; click again to reverse |
