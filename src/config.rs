@@ -58,8 +58,36 @@ fn test_config_dir() -> PathBuf {
 }
 
 #[cfg(test)]
+thread_local! {
+    static OWN_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Gives the current test a config directory of its own until dropped. The
+/// default one is shared by every test running at the same time, so a
+/// repository list saved there turns up in their `App::new()`.
+#[cfg(test)]
+pub struct OwnConfigDir;
+
+#[cfg(test)]
+impl OwnConfigDir {
+    pub fn new(dir: PathBuf) -> Self {
+        OWN_DIR.with(|d| *d.borrow_mut() = Some(dir));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for OwnConfigDir {
+    fn drop(&mut self) {
+        OWN_DIR.with(|d| *d.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
 pub fn get_config_dir() -> PathBuf {
-    test_config_dir()
+    OWN_DIR
+        .with(|d| d.borrow().clone())
+        .unwrap_or_else(test_config_dir)
 }
 
 #[cfg(not(test))]

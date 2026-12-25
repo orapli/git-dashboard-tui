@@ -1791,6 +1791,7 @@ fn test_repo_finder_workflow() {
     let mut app = App::new();
     let temp_dir = std::env::temp_dir().join(format!("test_finder_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&temp_dir);
+    let _config = config::OwnConfigDir::new(temp_dir.join("config"));
 
     let r1 = temp_dir.join("repo1");
     let r2 = temp_dir.join("repo2");

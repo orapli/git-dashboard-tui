@@ -392,6 +392,7 @@ fn missing_app(s: &Sandbox) -> App {
 #[test]
 fn only_folders_that_are_really_gone_are_unregistered() {
     let s = Sandbox::new("forget");
+    let _config = config::OwnConfigDir::new(s.0.clone());
     let mut app = missing_app(&s);
     assert!(render(&app, 200, 30).contains("drop missing"));
     press(&mut app, KeyCode::Char('D'));
@@ -414,6 +415,8 @@ fn only_folders_that_are_really_gone_are_unregistered() {
     press(&mut app, KeyCode::Char('y'));
     let names: Vec<_> = app.repos.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["kept", "back", "unmounted"]);
+    let saved = config::load_repositories().unwrap();
+    assert_eq!(saved.len(), 3, "{saved:?}");
     // Rows moved along with their repositories.
     assert!(app.home_rows[&0].error.is_none());
     assert!(app.home_rows[&2].error.is_some());

@@ -5436,7 +5436,9 @@ pub(crate) mod tests {
 
         app.log.as_mut().unwrap().scroll = 2;
         let text = render_to_text(&app, 100, 8);
-        assert!(!text.contains("one"), "earlier line still visible: {text}");
+        // With the border: the footer's hint for an empty list says "one" too.
+        assert!(text.contains("│three"), "log body missing: {text}");
+        assert!(!text.contains("│one"), "earlier line still visible: {text}");
         assert!(text.contains("three"), "scrolled line missing: {text}");
     }
 
