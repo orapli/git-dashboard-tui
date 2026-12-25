@@ -8,13 +8,13 @@ See uncommitted changes, sync differences and failing CI together, inspect a dif
 and open your usual work tools. Includes cross-repository commit search,
 contributor analysis and a Worktree workspace.
 
-v0.5.4 makes commit details scrollable, so complete commit messages and every changed file
-remain available with `PageUp` / `PageDown` or the mouse wheel. It also includes the v0.5.3
-interactive Hunk handoff fix and the v0.5.1 search improvements.
+v0.6.0 makes the screen easy to copy: `Y` opens a menu that copies the screen, a whole pane,
+a diff hunk or a single value, and `v` shows the current pane without borders for selecting
+with the mouse. It also fixes stash, diff and refresh bugs.
 
 ![Import → attention → diff → shell walkthrough](docs/img/quick-tour.svg)
 
-This README and the published manual describe **v0.5.4**. The installer downloads the latest release.
+This README and the published manual describe **v0.6.0**. The installer downloads the latest release.
 This includes first-run guidance, Home freshness context, the `O` tool menu, the `W` Worktree workspace,
 untracked-file diffs and cancellable background discovery. See the [changelog](CHANGELOG.md).
 
@@ -33,7 +33,7 @@ against the one published with the release, and installs to `~/.local/bin` (or
 ```bash
 # Install somewhere specific, or pin a version
 curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | INSTALL_DIR=~/bin sh
-curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | VERSION=v0.5.4 sh
+curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | VERSION=v0.6.0 sh
 ```
 
 > Piping a script into a shell means trusting it. The script is short and dependency-free —

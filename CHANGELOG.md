@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No changes yet.
+
+## [0.6.0] - 2026-12-26
+
+A copy-and-paste release: take text out of any screen, plus fixes to stash, diff and refresh.
+
 ### Added
 
 - **`Y` opens a copy menu on every screen:** the screen as shown (without pane borders), a
@@ -45,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diffs work in a repository registered at a subdirectory, and a name such as `[id].tsx` no
   longer matches other files.
 - Config files that are symbolic links stay links when saved.
-- ssh no longer prompts for a passphrase or host key over the UI during pull and fetch.
+- ssh no longer prompts for a passphrase or host key over the UI during pull and fetch. They
+  fail instead: add the key to `ssh-agent`, and connect to a new host once from a shell.
 - Contributors and members with equal commit counts keep a stable order.
 - A Home row is updated after a failed pull, and prompts show the end of a long input.
 - The selection stays valid when a list shrinks, the mouse wheel stops at the last line of a
@@ -561,7 +568,8 @@ externally; no released version was affected, as none of this had shipped.
 - Integration test suite running against real temporary Git repositories, plus CI on Linux,
   macOS, and Windows.
 
-[Unreleased]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/orapli/git-dashboard-tui/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.4...v0.6.0
 [0.5.4]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.1...v0.5.2
