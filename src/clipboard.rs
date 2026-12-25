@@ -105,8 +105,12 @@ pub fn sanitize(text: &str) -> Result<String, ClipboardError> {
 /// Sanitise prose while preserving its line breaks. Commit messages are
 /// deliberately multiline, so the identifier sanitiser used by `y` would
 /// flatten the very text the user asked `Y` to copy.
+///
+/// Tabs become spaces, as on screen: dropping them would join words, and
+/// pasting them into a shell would trigger completion.
 pub fn sanitize_multiline(text: &str) -> Result<String, ClipboardError> {
     let cleaned: String = text
+        .replace('\t', "    ")
         .chars()
         .filter(|c| *c == '\n' || (!c.is_control() && !is_invisible_or_bidi(*c)))
         .collect();
@@ -167,7 +171,7 @@ fn copy_to_system(text: &str) -> bool {
 
 /// Feed `text` to a clipboard program; `true` once it exited successfully.
 /// Bounded, because this runs on the UI thread.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(all(test, unix), target_os = "macos"))]
 fn pipe_to(program: &str, text: &str) -> bool {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -347,9 +351,12 @@ mod tests {
     fn multiline_copy_preserves_lines_but_removes_unsafe_controls() {
         take_emitted();
         let copied = copy_multiline("\n subject\n\nbody\ttext\u{202e}\n\n").unwrap();
-        assert_eq!(copied.text, " subject\n\nbodytext");
+        assert_eq!(copied.text, " subject\n\nbody    text");
         assert_eq!(copied.via, Delivery::Terminal);
-        assert_eq!(take_emitted(), Some(osc52_sequence(" subject\n\nbodytext")));
+        assert_eq!(
+            take_emitted(),
+            Some(osc52_sequence(" subject\n\nbody    text"))
+        );
         assert_eq!(copy_multiline("\n  \n"), Err(ClipboardError::Empty));
     }
 
