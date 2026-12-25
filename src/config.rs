@@ -293,6 +293,13 @@ pub fn save_preferences(prefs: &Preferences) -> Result<(), String> {
     write_atomic(&path, &content).map_err(|e| format!("Failed to write config file: {}", e))
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct WorktreeNote {
+    pub note: String,
+    pub favorite: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,11 +406,4 @@ mod tests {
         assert_eq!(decoded.repo_sort, 2);
         assert_eq!(decoded.auto_refresh_secs, 0);
     }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
-#[serde(default)]
-pub struct WorktreeNote {
-    pub note: String,
-    pub favorite: bool,
 }
