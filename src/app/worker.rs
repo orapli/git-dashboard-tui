@@ -260,7 +260,7 @@ fn panic_report(job: &Job) -> Vec<Msg> {
         Job::LoadGlobalMembers { generation, .. } => vec![
             Msg::GlobalMembersLoaded {
                 generation: *generation,
-                list: Vec::new(),
+                stats: MemberStats::default(),
             },
             Msg::OpDone {
                 ok: false,
@@ -465,12 +465,16 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
         }
         Job::LoadGlobalMembers {
             generation,
+            latest,
+            time_span,
             repos,
             members,
-        } => Msg::GlobalMembersLoaded {
-            generation,
-            list: compute_global_members(&repos, &members),
-        },
+        } => {
+            let stats = compute_global_members(&repos, &members, time_span, || {
+                latest.load(Ordering::Relaxed) != generation
+            })?;
+            Msg::GlobalMembersLoaded { generation, stats }
+        }
         Job::SearchCommits {
             seq,
             query,
@@ -605,7 +609,8 @@ pub fn search_commits_across(
     }
 }
 
-/// Aggregate contributor statistics across every repository.
+/// Aggregate contributor statistics across every repository. `None` once
+/// `cancelled` says nobody is waiting for the answer any more.
 ///
 /// This walks `git log` once per repository, so it runs on a worker thread —
 /// on the UI thread a single unreachable SSH host froze the whole event loop
@@ -613,7 +618,9 @@ pub fn search_commits_across(
 pub fn compute_global_members(
     repos: &[(usize, String, PathBuf)],
     members: &[Member],
-) -> Vec<GlobalMember> {
+    time_span: TimeSpan,
+    cancelled: impl Fn() -> bool,
+) -> Option<MemberStats> {
     let mut member_map: HashMap<String, GlobalMember> = HashMap::new();
 
     // 1. Initialize registered members
@@ -632,38 +639,96 @@ pub fn compute_global_members(
         );
     }
 
-    // 2. Scan all repositories for contributor statistics
-    for (repo_idx, repo_name, repo_path) in repos {
-        if let Ok(contributors) = git::get_contributors(repo_path, members, TimeSpan::All) {
-            for c in contributors {
-                let entry = member_map
-                    .entry(c.name.clone())
-                    .or_insert_with(|| GlobalMember {
-                        canonical_name: c.name.clone(),
-                        aliases: vec![c.email.clone()],
-                        is_active: c.is_active,
-                        total_commits: 0,
-                        repo_count: 0,
-                        latest_commit_date: String::new(),
-                        contributions: Vec::new(),
-                    });
-
-                entry.total_commits += c.commit_count;
-                if entry.latest_commit_date.is_empty() || c.last_commit > entry.latest_commit_date {
-                    entry.latest_commit_date = c.last_commit.clone();
+    // 2. Read every history, keeping registrations of one repository together
+    // so its commits are not counted once per worktree.
+    let mut scanned: Vec<ScannedRepo> = Vec::new();
+    let mut groups: Vec<Vec<(ScannedRepo, git::ContributorLog)>> = Vec::new();
+    for (index, name, path) in repos {
+        if cancelled() {
+            return None;
+        }
+        let mut repo = ScannedRepo {
+            index: *index,
+            name: name.clone(),
+            path: path.clone(),
+            scan: RepoScan::Failed,
+        };
+        match git::get_contributor_log(path, time_span) {
+            Ok(log) => match groups.iter_mut().find(|g| g[0].1.store == log.store) {
+                // The main checkout stands for the group.
+                Some(g) if log.is_main && !g[0].1.is_main => g.insert(0, (repo, log)),
+                Some(g) => g.push((repo, log)),
+                None => groups.push(vec![(repo, log)]),
+            },
+            Err(e) => {
+                if git::parse_ssh_repo(path).is_none()
+                    && super::classify_home_error(&e) == super::HomeFailure::MissingPath
+                {
+                    repo.scan = RepoScan::Missing;
                 }
-
-                entry.contributions.push(MemberRepoContribution {
-                    repo_name: repo_name.clone(),
-                    repo_path: repo_path.clone(),
-                    repo_index: *repo_idx,
-                    commit_count: c.commit_count,
-                    first_commit: c.first_commit,
-                    last_commit: c.last_commit,
-                });
+                scanned.push(repo);
             }
         }
     }
+
+    // 3. Count
+    for mut group in groups {
+        if cancelled() {
+            return None;
+        }
+        let mut heads: Vec<String> = group.iter().filter_map(|(_, l)| l.head.clone()).collect();
+        heads.sort();
+        heads.dedup();
+        let (mut repo, first) = group.remove(0);
+        let log = match heads.len() {
+            // One history, which the main checkout may not have if it has no
+            // commits of its own.
+            0 | 1 => std::iter::once(first)
+                .chain(group.into_iter().map(|(_, log)| log))
+                .find(|l| l.head.is_some())
+                .map(|l| l.log)
+                .unwrap_or_default(),
+            _ => match git::get_merged_contributor_log(&repo.path, time_span, &heads) {
+                Ok(log) => log,
+                Err(_) => {
+                    scanned.push(repo);
+                    continue;
+                }
+            },
+        };
+        repo.scan = RepoScan::Counted {
+            capped: git::contributor_log_capped(&log),
+        };
+        for c in git::process_contributor_log(&log, members) {
+            let entry = member_map
+                .entry(c.name.clone())
+                .or_insert_with(|| GlobalMember {
+                    canonical_name: c.name.clone(),
+                    aliases: vec![c.email.clone()],
+                    is_active: c.is_active,
+                    total_commits: 0,
+                    repo_count: 0,
+                    latest_commit_date: String::new(),
+                    contributions: Vec::new(),
+                });
+
+            entry.total_commits += c.commit_count;
+            if entry.latest_commit_date.is_empty() || c.last_commit > entry.latest_commit_date {
+                entry.latest_commit_date = c.last_commit.clone();
+            }
+
+            entry.contributions.push(MemberRepoContribution {
+                repo_name: repo.name.clone(),
+                repo_path: repo.path.clone(),
+                repo_index: repo.index,
+                commit_count: c.commit_count,
+                first_commit: c.first_commit,
+                last_commit: c.last_commit,
+            });
+        }
+        scanned.push(repo);
+    }
+    scanned.sort_by_key(|r| r.index);
 
     let mut list: Vec<GlobalMember> = member_map.into_values().collect();
     for m in &mut list {
@@ -681,7 +746,10 @@ pub fn compute_global_members(
             .then_with(|| a.canonical_name.cmp(&b.canonical_name))
     });
 
-    list
+    Some(MemberStats {
+        members: list,
+        repos: scanned,
+    })
 }
 
 fn op_done(result: Result<String, String>, repo_index: Option<usize>) -> Msg {

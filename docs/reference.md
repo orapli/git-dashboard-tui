@@ -1,6 +1,7 @@
 # Keyboard and configuration reference
 
-Version v0.6.0 adds the `Y` copy menu and a borderless text-selection view (`v`). It includes
+Version v0.7.0 adds a table of commits by person and repository, typed periods, and a clean-up
+for missing folders. It includes v0.6.0's `Y` copy menu and borderless text selection (`v`),
 v0.5.4's scrollable commit messages and changed-file lists,
 the v0.5.3 interactive Hunk handoff fix, the v0.5.1 in-list search improvements, the command
 line and `--json`,
@@ -9,7 +10,7 @@ and pull-request signals, and a Home row that distinguishes unknown from fine.
 The title bar provides buttons for Back, Home, and Navigate. Navigate opens Settings,
 Worktrees, Global Members, or Commit Search; `Esc` closes its menu.
 
-Covers v0.6.0. [User manual](manual.html) · [README](../README.md)
+Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
 
 ## Keybindings
 
@@ -45,6 +46,7 @@ Covers v0.6.0. [User manual](manual.html) · [README](../README.md)
 | `Enter` | Open selected repository |
 | `a` / `A` | Add repository by path / Launch **Repository Finder** (scan folder) |
 | `d` | Remove selected repository |
+| `D` | Unregister every repository whose folder no longer exists, after listing them. Only registrations are removed, never files. Folders on a disk that is not mounted are left alone |
 | `e` | Rename repository alias |
 | `o` | Cycle sort order — name, branch, sync, dirty, updated, each ↑ and ↓. The sorted column is marked ▲ / ▼ in the header, and can also be set by clicking it. |
 | `[` / `]` | Cycle repository group filter |
@@ -83,6 +85,7 @@ Covers v0.6.0. [User manual](manual.html) · [README](../README.md)
 | **Tags** (`4`) | `Space` / `Enter` | Select tag range / Compare tags |
 | **Stash** (`5`) | `Enter` / `a` / `d` | Inspect stash diff / Apply stash / Drop stash |
 | **Contributors** (`6`) | `w` | Cycle time period (**All** / **1w** / **1m** / **3m**) |
+| | `W` | Type a period; see [Global Members](#6-global-members-m-from-home) |
 | | `Space` / `t` | Toggle active/inactive member status |
 | | `m` | Filter active members only |
 | **Worktrees** (`7`) | `Enter` | **Launch `$SHELL` inside the selected worktree**<br>(plain `t` / `T` opens the repository root instead) |
@@ -155,13 +158,23 @@ repositories reached it.
 
 | Key | Action |
 |---|---|
-| `Tab` / `h` / `l` | Switch pane between member list and their repositories |
+| `x` | Switch between the lists and a table of commit counts: people down, repositories across |
+| `w` | Cycle time period (**All** / **1w** / **1m** / **3m**) |
+| `W` | Type a period: `2026-10-01..2026-12-31`, `2026-12` (the whole month), `2026-10-01..` (until now) or `..2026-09`. Both days are included; empty means all |
+| `Tab` / `h` / `l` | Switch pane between member list and their repositories; in the table, `h` / `l` select the column |
 | `Enter` | Jump into the selected repository |
 | `Space` / `t` | Toggle member active / inactive |
 | `m` | Filter to active members only |
 | `T` | Open `$SHELL` in the selected repository |
 | `/` | Search members or repositories; the labelled query and shown/total count remain visible |
-| `Esc` | Clear an active search first; press again to return Home |
+| `Y` | In the table, the copy menu offers it for a spreadsheet (tab-separated) and as Markdown |
+| `Esc` | Clear an active search first; press again to return from the table to the lists, then Home |
+
+Counts cover the history of the checked-out branch, by commit date. Worktrees of one
+repository and duplicate registrations count as one repository, covering every branch checked
+out in them; separate clones are counted separately. The table leaves out repositories without
+commits in the period and folders that do not exist. `?` marks a repository that could not be
+read, and `+` a total that is a lower bound because more than 50,000 commits match.
 
 ### 7. Repository Finder (`A` from Home)
 
@@ -328,7 +341,7 @@ fields later. `schema_version` is bumped only for a breaking change: adding a fi
 {
   "schema": "git-dashboard-tui.status-snapshot",
   "schema_version": 1,
-  "tool_version": "0.6.0",
+  "tool_version": "0.7.0",
   "generated_at": "2026-09-12T09:15:04Z",
   "generated_at_unix": 1789204504,
   "repository_count": 1,

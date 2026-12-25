@@ -1,4 +1,4 @@
-use super::exec::run_git_cmd;
+use super::exec::{parse_ssh_repo, run_git_batch, run_git_cmd};
 use super::status::{CONTRIBUTOR_LOG_LIMIT, format_timestamp, split_fields};
 use super::types::{Activity, Contributor, DailyActivity, TimeSpan};
 use crate::config::Member;
@@ -100,28 +100,117 @@ pub fn process_contributor_log(log_data: &str, members: &[Member]) -> Vec<Contri
     contributors
 }
 
+/// `git log` arguments for counting commits per author, over `revs` (`HEAD`
+/// when there are none).
+fn contributor_log_args(time_span: TimeSpan, revs: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = ["log", "-n", CONTRIBUTOR_LOG_LIMIT]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    args.push("--format=%an|||%ae|||%at".into());
+    args.extend(time_span.log_args());
+    args.extend(revs.iter().cloned());
+    args.push("--".into());
+    args
+}
+
 pub fn get_contributors(
     repo_path: &Path,
     members: &[Member],
     time_span: TimeSpan,
 ) -> Result<Vec<Contributor>, String> {
-    let mut args = vec![
-        "log",
-        "-n",
-        CONTRIBUTOR_LOG_LIMIT,
-        "--format=%an|||%ae|||%at",
-    ];
-    let since_opt;
-    if let Some(since) = time_span.since_arg() {
-        since_opt = format!("--since={since}");
-        args.push(&since_opt);
-    }
+    let args = contributor_log_args(time_span, &[]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let log_data = match run_git_cmd(repo_path, &args) {
         Ok(data) => data,
         Err(_) => return Ok(Vec::new()), // no commits yet
     };
 
     Ok(process_contributor_log(&log_data, members))
+}
+
+/// One registered repository's history for the cross-repository count.
+#[derive(Clone, Debug)]
+pub struct ContributorLog {
+    /// The object store the history lives in. Worktrees of one repository,
+    /// and a repository registered twice, share it.
+    pub store: String,
+    /// Whether this is the main checkout rather than a linked worktree.
+    pub is_main: bool,
+    /// `None` before the first commit.
+    pub head: Option<String>,
+    pub log: String,
+}
+
+/// Read a repository's history for counting. Unlike [`get_contributors`] a
+/// repository that cannot be read is an error, not one without commits.
+pub fn get_contributor_log(
+    repo_path: &Path,
+    time_span: TimeSpan,
+) -> Result<ContributorLog, String> {
+    let remote = parse_ssh_repo(repo_path);
+    if remote.is_none() {
+        repo_path.canonicalize().map_err(|e| e.to_string())?;
+    }
+    let args = contributor_log_args(time_span, &[]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // One batch, so an ssh repository costs a single connection.
+    let mut results = run_git_batch(
+        repo_path,
+        &[
+            &["rev-parse", "--git-common-dir"],
+            &["rev-parse", "-q", "--verify", "HEAD"],
+            &args,
+        ],
+    )
+    .into_iter();
+    let mut next = || results.next().unwrap_or_else(|| Err("no output".into()));
+    let (common_dir, head, log) = (next()?, next(), next());
+    let common_dir = Path::new(common_dir.trim());
+    let store = match &remote {
+        Some((host, path)) => format!("{host}:{}", Path::new(path).join(common_dir).display()),
+        None => {
+            let dir = repo_path.join(common_dir);
+            dir.canonicalize().unwrap_or(dir).display().to_string()
+        }
+    };
+    let head = head.ok().map(|h| h.trim().to_string());
+    let log = match (&head, log) {
+        (_, Ok(log)) => log,
+        (None, Err(_)) => String::new(), // no commits yet
+        (Some(_), Err(e)) => return Err(e),
+    };
+    Ok(ContributorLog {
+        store,
+        is_main: !common_dir.is_absolute(),
+        head,
+        log,
+    })
+}
+
+/// The history reachable from any of `heads`, each commit once.
+pub fn get_merged_contributor_log(
+    repo_path: &Path,
+    time_span: TimeSpan,
+    heads: &[String],
+) -> Result<String, String> {
+    if !heads
+        .iter()
+        .all(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err("unexpected commit id".into());
+    }
+    let args = contributor_log_args(time_span, heads);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_git_cmd(repo_path, &args)
+}
+
+/// Whether a log for counting stopped at the limit, so its counts are only
+/// lower bounds.
+pub fn contributor_log_capped(log: &str) -> bool {
+    CONTRIBUTOR_LOG_LIMIT
+        .parse()
+        .is_ok_and(|limit: usize| log.lines().count() >= limit)
 }
 
 pub fn build_activity(timestamps: &[i64], days: usize, today: chrono::NaiveDate) -> Activity {

@@ -82,7 +82,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
                     Span::styled(format!("{key}  "), Style::default().fg(pal.accent)),
                     Span::raw(format!("{}{count}", item.label)),
                     Span::styled(
-                        format!("  {}", first.unwrap_or("").trim()),
+                        // A raw tab would push the text out through the border.
+                        format!("  {}", first.unwrap_or("").trim().replace('\t', "  ")),
                         Style::default().fg(pal.subtext),
                     ),
                 ]))
@@ -169,7 +170,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         let value = format!("{}█", app.input_buf());
         draw_prompt(frame, area, &app.prompt_title(), &value, pal);
     }
-    if let Some(msg) = app.confirm_message() {
+    if let Some(paths) = app.confirming_forget() {
+        draw_forget_missing(frame, app, area, paths, pal);
+    } else if let Some(msg) = app.confirm_message() {
         draw_prompt(frame, area, &msg, app.confirm_detail().unwrap_or(""), pal);
     }
 }
@@ -2072,10 +2075,7 @@ fn draw_contributors(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             ]))
         })
         .collect();
-    let period_label = match app.lang() {
-        crate::config::Language::English => app.contributor_time_span.label_en(),
-        crate::config::Language::Japanese => app.contributor_time_span.label_ja(),
-    };
+    let period_label = app.time_span_label();
     // The active-members note is conditional, so append it rather than
     // interpolating an empty string and leaving a space before the border.
     let mut title = repo_filter_title(
@@ -2945,6 +2945,177 @@ fn draw_commit_search(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
     app.commit_search_viewport.set(viewport);
 }
 
+/// People down, repositories across. The name and the total stay in place
+/// while the repositories scroll sideways under the cursor.
+fn draw_member_matrix(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
+    use unicode_width::UnicodeWidthStr;
+    const TOTAL_WIDTH: u16 = 8;
+    let matrix = app.member_matrix();
+    app.global_matrix_bounds.borrow_mut().clear();
+    let mut title = format!(
+        "{} [{}] ({}/{})",
+        app.tt("Commits per member", "メンバー別コミット数"),
+        app.time_span_label(),
+        matrix.rows.len(),
+        app.global_members.len(),
+    );
+    if app.active_only {
+        title.push_str(&format!(" {}", app.tt("[active only]", "[在籍のみ]")));
+    }
+    if !app.global_member_filter.is_empty() {
+        let label = app.tt("Filter", "絞込");
+        title.push_str(&format!("  {label}: {}", app.global_member_filter));
+    }
+    let block = Block::bordered().border_style(Style::default().fg(pal.accent));
+    let inner = area.inner(Margin::new(1, 1));
+    if matrix.columns.is_empty() || matrix.rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new(app.tt(
+                "No commits in this period. w / W change the period.",
+                "この期間のコミットはありません。w / W で期間を変えられます。",
+            ))
+            .style(Style::default().fg(pal.muted))
+            .block(block.title(title)),
+            area,
+        );
+        return;
+    }
+
+    let name_width = matrix.rows.iter().map(|r| r.name.width()).max();
+    let name_width = name_width.unwrap_or(0).clamp(8, 20) as u16;
+    let widths: Vec<u16> = matrix
+        .columns
+        .iter()
+        .map(|c| c.label.width().max(c.total_text().width()).clamp(5, 16) as u16)
+        .collect();
+    // The cursor mark, then every column followed by one blank.
+    let room = inner
+        .width
+        .saturating_sub(2 + name_width + 1 + TOTAL_WIDTH + 1);
+    let selected = app.global_matrix_col.min(widths.len() - 1);
+    let fits = |from: usize| {
+        let mut used = 0;
+        widths[from..]
+            .iter()
+            .take_while(|w| {
+                used += **w + 1;
+                used <= room
+            })
+            .count()
+            .max(1)
+    };
+    let mut offset = app.global_matrix_offset.get().min(selected);
+    while selected >= offset + fits(offset) {
+        offset += 1;
+    }
+    // Do not leave blank space on the right that earlier columns could fill.
+    while offset > 0 && offset - 1 + fits(offset - 1) == widths.len() {
+        offset -= 1;
+    }
+    app.global_matrix_offset.set(offset);
+    let shown = offset..offset + fits(offset);
+
+    let mut x = inner.x + 2 + name_width + 1;
+    for i in shown.clone() {
+        app.global_matrix_bounds
+            .borrow_mut()
+            .push((x, (x + widths[i]).min(inner.right()), i));
+        x += widths[i] + 1;
+    }
+    if shown.len() < widths.len() {
+        title.push_str(&format!(
+            "  {} {}-{}/{}",
+            app.tt("repos", "リポジトリ"),
+            shown.start + 1,
+            shown.end,
+            widths.len()
+        ));
+    }
+    if matrix.missing > 0 {
+        let label = app.tt("missing folders", "フォルダなし");
+        title.push_str(&format!("  {label}: {}", matrix.missing));
+    }
+
+    let right = |text: String, style: Style| Cell::from(Line::styled(text, style).right_aligned());
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let mut header = vec![Cell::from(app.tt("Member", "メンバー"))];
+    header.extend(shown.clone().map(|i| {
+        let label = truncate(&matrix.columns[i].label, widths[i] as usize);
+        let style = if i == selected {
+            bold.fg(pal.accent)
+        } else {
+            bold.fg(pal.subtext)
+        };
+        right(label, style)
+    }));
+    header.push(right(app.tt("Total", "合計"), bold.fg(pal.subtext)));
+
+    let rows = matrix.rows.iter().map(|r| {
+        let name_style = if r.is_active {
+            bold.fg(pal.text)
+        } else {
+            Style::default().fg(pal.subtext)
+        };
+        let mut cells = vec![Cell::from(Span::styled(
+            truncate(&r.name, name_width as usize),
+            name_style,
+        ))];
+        cells.extend(shown.clone().map(|i| {
+            let color = match r.cells[i] {
+                Some(0) => pal.muted,
+                Some(_) => pal.text,
+                None => pal.red,
+            };
+            right(
+                crate::app::count_text(r.cells[i], "·"),
+                Style::default().fg(color),
+            )
+        }));
+        cells.push(right(r.total.to_string(), bold.fg(pal.yellow)));
+        Row::new(cells)
+    });
+
+    let mut footer = vec![Cell::from(app.tt("Total", "合計"))];
+    footer.extend(shown.clone().map(|i| {
+        let column = &matrix.columns[i];
+        let color = if column.total.is_some() {
+            pal.yellow
+        } else {
+            pal.red
+        };
+        right(column.total_text(), Style::default().fg(color))
+    }));
+    footer.push(right(matrix.total.to_string(), bold.fg(pal.yellow)));
+
+    let mut constraints = vec![Constraint::Length(name_width)];
+    constraints.extend(shown.clone().map(|i| Constraint::Length(widths[i])));
+    constraints.push(Constraint::Length(TOTAL_WIDTH));
+    let table = Table::new(rows, constraints)
+        .header(Row::new(header).style(Style::default().fg(pal.subtext)))
+        .footer(Row::new(footer).style(bold.fg(pal.subtext)))
+        .column_spacing(1)
+        .block(
+            block
+                .title(title)
+                .title_style(Style::default().fg(pal.accent)),
+        )
+        .row_highlight_style(Style::default().bg(pal.overlay))
+        .cell_highlight_style(Style::default().bg(pal.accent).fg(pal.bg))
+        .highlight_symbol("▸ ");
+    let mut state = TableState::default();
+    state.select(Some(app.global_member_selected.min(matrix.rows.len() - 1)));
+    state.select_column(Some(selected - offset + 1));
+    frame.render_stateful_widget(table, area, &mut state);
+    // Header above, totals below.
+    app.global_members_viewport.set(ListViewport {
+        y: inner.y.saturating_add(1),
+        height: inner.height.saturating_sub(2),
+        x: inner.x,
+        width: inner.width,
+        offset: state.offset(),
+    });
+}
+
 fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
     app.global_members_viewport.set(ListViewport::default());
     app.global_member_repos_viewport
@@ -2966,6 +3137,10 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             ),
             area,
         );
+        return;
+    }
+    if app.global_matrix {
+        draw_member_matrix(frame, app, area, pal);
         return;
     }
     let split = Layout::default()
@@ -3041,8 +3216,9 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         String::new()
     };
     let left_title = format!(
-        "{} ({}/{}){active_str}{filter_str}",
+        "{} [{}] ({}/{}){active_str}{filter_str}",
         app.tt("Members", "メンバー一覧"),
+        app.time_span_label(),
         vis.len(),
         app.global_members.len(),
     );
@@ -3460,6 +3636,13 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                     ),
                 ),
                 help_row(
+                    "D",
+                    app.tt(
+                        "unregister every repository whose folder is gone",
+                        "フォルダが存在しない登録をまとめて外す",
+                    ),
+                ),
+                help_row(
                     "[ / ]",
                     app.tt(
                         "switch repository group filter",
@@ -3639,6 +3822,13 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                     ),
                 ),
                 help_row(
+                    "W",
+                    app.tt(
+                        "type a period (2026-10-01..2026-12-31, 2026-12)",
+                        "集計期間を指定（2026-10-01..2026-12-31、2026-12）",
+                    ),
+                ),
+                help_row(
                     "m",
                     app.tt(
                         "filter active members only (in Contributors tab)",
@@ -3809,6 +3999,20 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
             screens: &[Screen::GlobalMembers],
             title: app.t("global_members"),
             rows: vec![
+                help_row(
+                    "x",
+                    app.tt(
+                        "table of commits: members × repositories (h/l: column)",
+                        "メンバー × リポジトリのコミット数の表（h/l で列移動）",
+                    ),
+                ),
+                help_row(
+                    "w / W",
+                    app.tt(
+                        "cycle the period / type one (2026-10-01..2026-12-31)",
+                        "集計期間を切替 / 指定（2026-10-01..2026-12-31）",
+                    ),
+                ),
                 help_row(
                     "Tab / h / l",
                     app.tt(
@@ -4127,6 +4331,53 @@ fn wrap_columns(text: &str, width: usize) -> Vec<String> {
         used += w;
     }
     lines
+}
+
+/// The confirmation for unregistering missing folders, listing which ones: as
+/// many as fit, and how many more there are.
+fn draw_forget_missing(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    paths: &[std::path::PathBuf],
+    pal: Palette,
+) {
+    let note = app.tt(
+        "Only the registrations are removed. No file is deleted.",
+        "登録だけを外します。ファイルは削除しません。",
+    );
+    let rect = centered_rect(area, 40, 90, (paths.len() as u16).saturating_add(4));
+    let room = rect.height.saturating_sub(4).max(1) as usize;
+    let shown = if paths.len() > room {
+        room.saturating_sub(1)
+    } else {
+        paths.len()
+    };
+    let width = rect.width.saturating_sub(2) as usize;
+    let mut lines = vec![Line::raw(note), Line::raw("")];
+    lines.extend(paths[..shown].iter().map(|p| {
+        Line::styled(
+            truncate_middle(&p.display().to_string(), width),
+            Style::default().fg(pal.subtext),
+        )
+    }));
+    if shown < paths.len() {
+        let more = paths.len() - shown;
+        lines.push(Line::raw(
+            app.tt(&format!("… and {more} more"), &format!("… ほか {more} 件")),
+        ));
+    }
+    frame.render_widget(Clear, rect);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(
+                Block::bordered()
+                    .title(app.confirm_message().unwrap_or_default())
+                    .border_style(Style::default().fg(pal.accent)),
+            )
+            .style(Style::default().bg(pal.surface).fg(pal.text)),
+        rect,
+    );
 }
 
 fn draw_prompt(frame: &mut Frame, area: Rect, title: &str, value: &str, pal: Palette) {
@@ -6150,7 +6401,7 @@ mod footer_and_help_tests {
     #[test]
     fn no_documented_section_or_key_leaves_the_help() {
         let app = help_app();
-        let text = render_to_text(&app, 130, 130);
+        let text = render_to_text(&app, 130, 140);
         for needle in [
             // every section, including the four screens the flat list never
             // mentioned at all
@@ -6226,7 +6477,7 @@ mod footer_and_help_tests {
             "expected an x-y/total counter:\n{short}"
         );
         // Tall enough for every line plus borders, title bar and footer.
-        let tall = render_to_text(&app, 100, 130);
+        let tall = render_to_text(&app, 100, 140);
         assert!(
             !tall.contains("(1-"),
             "no counter when nothing is hidden:\n{tall}"
@@ -6264,12 +6515,12 @@ mod footer_and_help_tests {
     fn the_help_body_is_translated() {
         let mut app = help_app();
         app.handle_key(KeyEvent::from(KeyCode::Char('l'))); // no-op on Help
-        let en = render_to_text(&app, 120, 130);
+        let en = render_to_text(&app, 120, 140);
         assert!(en.contains("back one screen"));
 
         let mut app = help_app();
         app.set_language_for_test(crate::config::Language::Japanese);
-        let ja = render_to_text(&app, 120, 130);
+        let ja = render_to_text(&app, 120, 140);
         assert!(
             !ja.contains("back one screen"),
             "English prose left in the Japanese help:\n{ja}"

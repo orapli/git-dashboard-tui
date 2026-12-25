@@ -22,6 +22,8 @@ pub struct CopyPane {
 pub struct CopyItem {
     pub label: String,
     pub text: String,
+    /// Tab-separated cells, whose tabs have to survive the copy.
+    pub is_table: bool,
 }
 
 /// The open `Y` menu. The texts are taken when it opens, so a refresh landing
@@ -153,6 +155,15 @@ impl App {
                     )]
                 }
             },
+            Screen::GlobalMembers if self.global_matrix => {
+                let matrix = self.member_matrix();
+                vec![pane(
+                    self.tt("Commits per member", "メンバー別コミット数"),
+                    self.matrix_lines(&matrix),
+                    // Below the header.
+                    self.global_member_selected + 1,
+                )]
+            }
             Screen::GlobalMembers => {
                 let visible = self.filtered_global_members();
                 let rows = visible.iter().map(|&i| {
@@ -506,7 +517,11 @@ impl App {
         let mut items = Vec::new();
         let mut add = |label: String, text: String| {
             if !text.trim().is_empty() && !items.iter().any(|i: &CopyItem| i.text == text) {
-                items.push(CopyItem { label, text });
+                items.push(CopyItem {
+                    label,
+                    text,
+                    is_table: false,
+                });
             }
         };
         add(
@@ -533,6 +548,23 @@ impl App {
         }
         for (label, value) in self.copy_identifiers() {
             add(label, value);
+        }
+        if self.screen == Screen::GlobalMembers && self.global_matrix {
+            let matrix = self.member_matrix();
+            let tables = [
+                CopyItem {
+                    label: self.tt("Table for a spreadsheet", "表計算ソフト用の表"),
+                    text: self.matrix_tsv(&matrix),
+                    is_table: true,
+                },
+                CopyItem {
+                    label: self.tt("Markdown table", "Markdown の表"),
+                    text: self.matrix_markdown(&matrix),
+                    is_table: false,
+                },
+            ];
+            let at = items.len().min(1);
+            items.splice(at..at, tables);
         }
         self.copy_menu = Some(CopyMenu { items, selected: 0 });
     }
@@ -565,7 +597,11 @@ impl App {
         self.copy_menu = None;
         let lines = item.text.lines().count();
         if lines > 1 {
-            let result = clipboard::copy_multiline(&item.text);
+            let result = if item.is_table {
+                clipboard::copy_table(&item.text)
+            } else {
+                clipboard::copy_multiline(&item.text)
+            };
             let detail = format!("{lines} {}", self.tt("lines", "行"));
             self.report_copy(&item.label, result.map(|c| (c.via, detail)));
         } else {

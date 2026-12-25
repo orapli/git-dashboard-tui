@@ -70,6 +70,34 @@ pub struct GlobalMember {
     pub contributions: Vec<MemberRepoContribution>,
 }
 
+/// How the walk over one repository ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoScan {
+    /// `capped` when the history is longer than the count goes.
+    Counted {
+        capped: bool,
+    },
+    /// The registered folder does not exist.
+    Missing,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScannedRepo {
+    pub index: usize,
+    pub name: String,
+    pub path: PathBuf,
+    pub scan: RepoScan,
+}
+
+/// Commit counts across repositories. A repository registered more than once,
+/// worktrees included, is one entry of `repos`.
+#[derive(Clone, Debug, Default)]
+pub struct MemberStats {
+    pub members: Vec<GlobalMember>,
+    pub repos: Vec<ScannedRepo>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RepoTab {
     Status,
@@ -288,6 +316,8 @@ pub enum SettingsTab {
 #[derive(Clone, Debug)]
 pub enum Confirm {
     DeleteRepo(usize),
+    /// Registrations whose folder no longer exists.
+    ForgetMissing(Vec<PathBuf>),
     DeleteMember(usize),
     DropStash {
         repo_idx: usize,
@@ -317,6 +347,7 @@ pub enum InputKind {
     FinderFilter,
     FinderScanPath,
     CommitSearchQuery,
+    TimeRange,
 }
 
 /// One commit search result, tagged with which repository it came from
@@ -459,6 +490,10 @@ pub enum Job {
     },
     LoadGlobalMembers {
         generation: u64,
+        /// The newest generation asked for: a walk that is no longer it stops
+        /// instead of holding up the one that is.
+        latest: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        time_span: TimeSpan,
         repos: Vec<(usize, String, PathBuf)>,
         members: Vec<Member>,
     },
@@ -588,7 +623,7 @@ pub enum Msg {
     },
     GlobalMembersLoaded {
         generation: u64,
-        list: Vec<GlobalMember>,
+        stats: MemberStats,
     },
 }
 

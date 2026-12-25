@@ -7,13 +7,13 @@
 未コミットの変更、同期差分、CI失敗を一覧し、差分を確認して普段の作業ツールを開けます。
 横断コミット検索、貢献者分析、Worktree一覧にも対応します。
 
-v0.6.0では画面の内容をコピーしやすくなりました。`Y` のメニューから画面・ペイン全体・差分のhunk・
-ハッシュやパスをコピーでき、`v` では今のペインを枠なしで表示してマウスで選択できます。
-stash・差分・更新処理の不具合も修正しています。
+v0.7.0では、人 × リポジトリのコミット数の表（`M` に続けて `x`）、`2026-10-01..2026-12-31` のような
+期間指定（`W`）、フォルダが存在しない登録の一括整理（`D`）を追加しました。v0.6.0のコピーメニュー（`Y`）と
+枠なしの文字選択（`v`）も利用できます。
 
 ![登録 → 要対応 → 差分 → シェルの操作デモ](docs/img/quick-tour.ja.svg)
 
-このREADMEと公開マニュアルは **v0.6.0** の機能を説明します。インストーラは最新リリースを取得します。
+このREADMEと公開マニュアルは **v0.7.0** の機能を説明します。インストーラは最新リリースを取得します。
 初回登録ガイド、Homeの取得状態、`O` のツールメニュー、`W` の横断Worktree一覧に加え、
 未追跡ファイルの差分表示と中止できるバックグラウンド走査を利用できます。[変更履歴](CHANGELOG.md)
 
@@ -32,7 +32,7 @@ SHA-256 チェックサムと照合したうえで `~/.local/bin`（すでに `P
 ```bash
 # インストール先を指定する / バージョンを固定する
 curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | INSTALL_DIR=~/bin sh
-curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | VERSION=v0.6.0 sh
+curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | VERSION=v0.7.0 sh
 ```
 
 > スクリプトをシェルにパイプするのは、そのスクリプトを信頼することを意味します。本スクリプトは

@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -114,43 +115,121 @@ pub enum TimeSpan {
     OneWeek,
     OneMonth,
     ThreeMonths,
+    /// Whole days, both ends included; `None` leaves that end open.
+    Range {
+        from: Option<NaiveDate>,
+        until: Option<NaiveDate>,
+    },
 }
 
 impl TimeSpan {
+    /// The next preset; a typed range goes back to the start of the cycle.
     pub fn next(&self) -> Self {
         match self {
             Self::All => Self::OneWeek,
             Self::OneWeek => Self::OneMonth,
             Self::OneMonth => Self::ThreeMonths,
-            Self::ThreeMonths => Self::All,
+            Self::ThreeMonths | Self::Range { .. } => Self::All,
         }
     }
 
-    pub fn label_en(&self) -> &'static str {
+    pub fn label_en(&self) -> String {
         match self {
-            Self::All => "All time",
-            Self::OneWeek => "1 Week",
-            Self::OneMonth => "1 Month",
-            Self::ThreeMonths => "3 Months",
+            Self::All => "All time".into(),
+            Self::OneWeek => "1 Week".into(),
+            Self::OneMonth => "1 Month".into(),
+            Self::ThreeMonths => "3 Months".into(),
+            Self::Range { .. } => self.range_text(),
         }
     }
 
-    pub fn label_ja(&self) -> &'static str {
+    pub fn label_ja(&self) -> String {
         match self {
-            Self::All => "全期間",
-            Self::OneWeek => "直近1週間",
-            Self::OneMonth => "直近1ヶ月",
-            Self::ThreeMonths => "直近3ヶ月",
+            Self::All => "全期間".into(),
+            Self::OneWeek => "直近1週間".into(),
+            Self::OneMonth => "直近1ヶ月".into(),
+            Self::ThreeMonths => "直近3ヶ月".into(),
+            Self::Range { .. } => self.range_text(),
         }
     }
 
-    pub fn since_arg(&self) -> Option<&'static str> {
-        match self {
-            Self::All => None,
-            Self::OneWeek => Some("1 week ago"),
-            Self::OneMonth => Some("1 month ago"),
-            Self::ThreeMonths => Some("3 months ago"),
+    /// A range the way [`TimeSpan::parse_range`] reads it; empty for a preset.
+    pub fn range_text(&self) -> String {
+        let Self::Range { from, until } = self else {
+            return String::new();
+        };
+        let day = |d: &Option<NaiveDate>| d.map_or(String::new(), |d| d.to_string());
+        format!("{}..{}", day(from), day(until))
+    }
+
+    /// `2026-10-01..2026-12-31`, with either end left out for an open range.
+    /// A month or a year stands for all of its days, and a single value for
+    /// that whole day, month or year. Nothing at all means the full history.
+    pub fn parse_range(text: &str) -> Option<Self> {
+        let text = text.trim().replace('/', "-");
+        if text.is_empty() {
+            return Some(Self::All);
         }
+        let (a, b) = text.split_once("..").unwrap_or((&text, &text));
+        let end = |s: &str, last: bool| match s.trim() {
+            "" => Some(None),
+            s => parse_days(s).map(|(first, end)| Some(if last { end } else { first })),
+        };
+        let (from, until) = (end(a, false)?, end(b, true)?);
+        match (from, until) {
+            (None, None) => None,
+            (Some(from), Some(until)) if from > until => None,
+            _ => Some(Self::Range { from, until }),
+        }
+    }
+
+    /// The `git log` options that select this span. A bare date would mean
+    /// that day at the *current* time of day to git, hence the explicit ones.
+    pub fn log_args(&self) -> Vec<String> {
+        match self {
+            Self::All => Vec::new(),
+            Self::OneWeek => vec!["--since=1 week ago".into()],
+            Self::OneMonth => vec!["--since=1 month ago".into()],
+            Self::ThreeMonths => vec!["--since=3 months ago".into()],
+            Self::Range { from, until } => {
+                let since = from.map(|d| format!("--since={d} 00:00:00"));
+                let until = until.map(|d| format!("--until={d} 23:59:59"));
+                since.into_iter().chain(until).collect()
+            }
+        }
+    }
+}
+
+/// First and last day of a `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+fn parse_days(text: &str) -> Option<(NaiveDate, NaiveDate)> {
+    let mut parts = Vec::new();
+    for part in text.split('-') {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        parts.push(part.parse::<u32>().ok()?);
+    }
+    // Git's date parser does not go further back than the epoch.
+    let year = i32::try_from(*parts.first()?).ok()?;
+    if !(1970..=9998).contains(&year) {
+        return None;
+    }
+    match parts[1..] {
+        [] => Some((
+            NaiveDate::from_ymd_opt(year, 1, 1)?,
+            NaiveDate::from_ymd_opt(year, 12, 31)?,
+        )),
+        [month] => {
+            let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+            Some((
+                first,
+                first
+                    .checked_add_months(chrono::Months::new(1))?
+                    .pred_opt()?,
+            ))
+        }
+        [month, day] => NaiveDate::from_ymd_opt(year, month, day).map(|d| (d, d)),
+        _ => None,
     }
 }
 

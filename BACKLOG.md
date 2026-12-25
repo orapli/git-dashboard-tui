@@ -13,7 +13,7 @@ This backlog tracks planned, upcoming, and considered features for `git-dashboar
   - Filter by group (`[` / `]` or group tab) and assign groups in Settings.
 - [x] **B-1: Time Span Filter (Activity & Contributors)**
   - Filter commit statistics and contributors by period (`All`, `1 Week`, `1 Month`, `3 Months`).
-  - Toggle via `w` / `W` key in Contributors tab.
+  - `w` cycles and `W` takes dates, in the Contributors tab and Global Members.
 - [x] **B-3: Global Members View (Cross-Repository Member Analytics)**
   - View member activity across all registered repositories (`M` key from Home / Settings).
   - Drill down into which products/repositories each member has contributed to, commit counts, and latest activity dates. Helps leads & managers allocate tasks effectively.

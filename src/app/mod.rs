@@ -3,6 +3,7 @@ pub mod finder;
 pub mod handlers;
 pub mod helpers;
 pub mod home;
+pub mod matrix;
 pub mod tools;
 pub mod types;
 pub mod worker;
@@ -11,6 +12,7 @@ pub mod workspace;
 pub use copy::*;
 pub use finder::*;
 pub use helpers::*;
+pub use matrix::*;
 pub use types::*;
 pub use worker::*;
 
@@ -120,6 +122,17 @@ pub struct App {
     pub group_filter: Option<String>,
     pub contributor_time_span: TimeSpan,
     pub global_members: Vec<GlobalMember>,
+    /// The repositories behind `global_members`.
+    pub global_repos: Vec<ScannedRepo>,
+    /// Span `global_members` was counted over.
+    global_span: TimeSpan,
+    /// Show the people × repositories table instead of the two lists.
+    pub global_matrix: bool,
+    pub global_matrix_col: usize,
+    /// First column drawn, kept so the table only scrolls when it has to.
+    pub global_matrix_offset: std::cell::Cell<usize>,
+    /// Drawn columns as (start x, end x, column).
+    pub global_matrix_bounds: std::cell::RefCell<Vec<(u16, u16, usize)>>,
     pub global_members_loading: bool,
     /// What is currently running against each repository, keyed by index.
     ///
@@ -131,7 +144,7 @@ pub struct App {
     /// than a per-draw counter keeps the rate steady no matter how often the
     /// screen happens to be redrawn.
     started: std::time::Instant,
-    global_gen: u64,
+    global_gen: Arc<AtomicU64>,
     pub global_member_selected: usize,
     pub global_member_repo_selected: usize,
     pub global_member_pane: FocusPane,
@@ -305,10 +318,16 @@ impl App {
             group_filter: None,
             contributor_time_span: TimeSpan::All,
             global_members: Vec::new(),
+            global_repos: Vec::new(),
+            global_span: TimeSpan::All,
+            global_matrix: false,
+            global_matrix_col: 0,
+            global_matrix_offset: std::cell::Cell::new(0),
+            global_matrix_bounds: std::cell::RefCell::new(Vec::new()),
             global_members_loading: false,
             busy: HashMap::new(),
             started: std::time::Instant::now(),
-            global_gen: 0,
+            global_gen: Arc::new(AtomicU64::new(0)),
             global_member_selected: 0,
             global_member_repo_selected: 0,
             global_member_pane: FocusPane::List,
@@ -504,6 +523,7 @@ impl App {
                     | InputKind::EditorCommand
                     | InputKind::DiffCommand
                     | InputKind::CommitSearchQuery
+                    | InputKind::TimeRange
             )
         )
     }
@@ -523,6 +543,10 @@ impl App {
                 "Gitリポジトリを検索する親フォルダ (Tabで補完)",
             ),
             Some(InputKind::Rename) => self.tt("Rename alias", "別名を変更"),
+            Some(InputKind::TimeRange) => self.tt(
+                "Period  (2026-10-01..2026-12-31 or 2026-12, empty: all)",
+                "集計期間  (2026-10-01..2026-12-31 や 2026-12、空で全期間)",
+            ),
             Some(InputKind::EditRepoGroup) => self.tt(
                 "Repository group (e.g. Work, Personal, empty to clear)",
                 "リポジトリのグループ (例: Work, Personal, 空で解除)",
@@ -593,6 +617,9 @@ impl App {
                 .repo_index
                 .and_then(|i| self.repos.get(i))
                 .map(|r| r.path.clone()),
+            Screen::GlobalMembers if self.global_matrix => {
+                self.selected_matrix_column().map(|c| c.path)
+            }
             Screen::GlobalMembers => {
                 let filtered = self.filtered_global_members();
                 filtered
@@ -732,12 +759,16 @@ impl App {
     }
 
     pub fn confirm_message(&self) -> Option<String> {
-        match self.confirm {
-            Some(Confirm::DeleteRepo(i)) => {
+        match &self.confirm {
+            Some(Confirm::ForgetMissing(paths)) => Some(self.tt(
+                &format!("Unregister {} missing folders? [y/n]", paths.len()),
+                &format!("存在しない {} 件の登録を外しますか？ [y/n]", paths.len()),
+            )),
+            &Some(Confirm::DeleteRepo(i)) => {
                 let name = self.repos.get(i).map(|r| r.name.as_str()).unwrap_or("?");
                 Some(format!("{} ({name}) [y/n]", self.t("confirm_delete_repo")))
             }
-            Some(Confirm::DeleteMember(i)) => {
+            &Some(Confirm::DeleteMember(i)) => {
                 let name = self
                     .members
                     .get(i)
@@ -872,25 +903,35 @@ impl App {
                 pair("r", "reload", "再読込"),
                 pair("Esc", "Home", "Home"),
             ],
-            Screen::Home => vec![
-                pair("j/k", "move", "移動"),
-                pair("enter", "open", "開く"),
-                pair("[/]", "group", "グループ"),
-                pair("/", "filter", "絞込"),
-                pair("t", "shell", "シェル"),
-                pair("O", "open tools", "ツールで開く"),
-                pair("y/Y", "copy/menu", "コピー/メニュー"),
-                pair("P/F", "pull/fetch all", "一括P/F"),
-                pair("M", "members", "横断メンバー"),
-                pair("S", "search commits", "コミット検索"),
-                pair("n", "attention", "要対応"),
-                pair("C", "CI run", "CI実行"),
-                pair("W", "worktrees", "横断Worktree"),
-                pair("o", "sort", "並替"),
-                pair("s", "settings", "設定"),
-                pair("?", "help", "ヘルプ"),
-                pair("q", "quit", "終了"),
-            ],
+            Screen::Home => {
+                let mut h = vec![
+                    pair("j/k", "move", "移動"),
+                    pair("enter", "open", "開く"),
+                    pair("[/]", "group", "グループ"),
+                    pair("/", "filter", "絞込"),
+                    pair("t", "shell", "シェル"),
+                    pair("O", "open tools", "ツールで開く"),
+                    pair("y/Y", "copy/menu", "コピー/メニュー"),
+                    pair("P/F", "pull/fetch all", "一括P/F"),
+                    pair("M", "members", "横断メンバー"),
+                    pair("S", "search commits", "コミット検索"),
+                    pair("n", "attention", "要対応"),
+                    pair("C", "CI run", "CI実行"),
+                    pair("W", "worktrees", "横断Worktree"),
+                    pair("o", "sort", "並替"),
+                    pair("s", "settings", "設定"),
+                    pair("?", "help", "ヘルプ"),
+                    pair("q", "quit", "終了"),
+                ];
+                if self.has_missing_rows() {
+                    let after_attention = h.iter().position(|p| p.0 == "n").map_or(0, |i| i + 1);
+                    h.insert(
+                        after_attention,
+                        pair("D", "drop missing", "不在の登録を整理"),
+                    );
+                }
+                h
+            }
             Screen::Repo => {
                 let mut h = vec![pair("1-7", "tabs", "タブ"), pair("j/k", "move", "移動")];
                 h.extend(match self.repo_tab {
@@ -912,7 +953,7 @@ impl App {
                     ],
                     RepoTab::Contributors => vec![
                         pair("space/t", "active", "在籍切替"),
-                        pair("w", "period", "期間切替"),
+                        pair("w/W", "period/custom", "期間切替/指定"),
                         pair("m", "filter active", "在籍のみ"),
                     ],
                     RepoTab::Worktrees => vec![pair("enter/t", "shell", "シェル起動")],
@@ -980,7 +1021,17 @@ impl App {
             }
             Screen::GlobalMembers => vec![
                 pair("j/k", "move", "移動"),
-                pair("tab/h/l", "pane", "左右切替"),
+                if self.global_matrix {
+                    pair("h/l", "column", "列移動")
+                } else {
+                    pair("tab/h/l", "pane", "左右切替")
+                },
+                if self.global_matrix {
+                    pair("x", "list", "一覧に戻る")
+                } else {
+                    pair("x", "table", "人×リポジトリ表")
+                },
+                pair("w/W", "period/custom", "期間切替/指定"),
                 pair("/", "filter", "絞込"),
                 pair("enter", "open repo", "開く"),
                 pair("space/t", "active", "在籍切替"),
@@ -1058,6 +1109,7 @@ impl App {
         }
         match self.screen {
             Screen::Home => {}
+            Screen::GlobalMembers if self.global_matrix => self.global_matrix = false,
             Screen::GlobalMembers if self.global_member_pane == FocusPane::Content => {
                 self.global_member_pane = FocusPane::List;
             }
@@ -1530,6 +1582,7 @@ impl App {
                 let c = self.confirm.take();
                 match c {
                     Some(Confirm::DeleteRepo(i)) => self.delete_repo(i),
+                    Some(Confirm::ForgetMissing(paths)) => self.forget_missing(&paths),
                     Some(Confirm::DeleteMember(i)) => self.delete_member(i),
                     Some(Confirm::DropStash {
                         repo_idx,
@@ -1647,6 +1700,7 @@ impl App {
                         let path = resolve_user_path(&buf);
                         self.open_repo_finder(Some(path));
                     }
+                    Some(InputKind::TimeRange) => self.finish_time_range(buf),
                     Some(InputKind::AddRepo) => self.add_repo_from_path(&buf),
                     Some(InputKind::AddAlias) => self.finish_add_repo(buf),
                     Some(InputKind::Rename) => self.rename_selected(buf),
@@ -1799,6 +1853,7 @@ impl App {
                     self.confirm = Some(Confirm::DeleteRepo(idx));
                 }
             }
+            KeyCode::Char('D') => self.begin_forget_missing(),
             KeyCode::Char('P') => self.bulk_pull(),
             KeyCode::Char('F') => self.bulk_fetch(),
             KeyCode::Char('p') => self.pull_selected_home(),
@@ -1904,8 +1959,11 @@ impl App {
                 self.active_only = !self.active_only;
                 self.list_selected = 0;
             }
-            KeyCode::Char('w') | KeyCode::Char('W') if self.repo_tab == RepoTab::Contributors => {
+            KeyCode::Char('w') if self.repo_tab == RepoTab::Contributors => {
                 self.cycle_contributor_time_span();
+            }
+            KeyCode::Char('W') if self.repo_tab == RepoTab::Contributors => {
+                self.begin_time_range();
             }
             KeyCode::Char(' ') | KeyCode::Char('t') if self.repo_tab == RepoTab::Contributors => {
                 self.toggle_contributor_active();
@@ -2217,8 +2275,17 @@ impl App {
             .get(self.global_member_selected)
             .and_then(|&i| self.global_members.get(i));
         let num_repos = cur_member.map(|m| m.contributions.len()).unwrap_or(0);
+        if self.global_matrix && self.handle_matrix_key(key) {
+            return;
+        }
 
         match key.code {
+            KeyCode::Char('x') => {
+                self.global_matrix = !self.global_matrix;
+                self.global_member_pane = FocusPane::List;
+            }
+            KeyCode::Char('w') => self.cycle_contributor_time_span(),
+            KeyCode::Char('W') => self.begin_time_range(),
             KeyCode::Esc
                 if self.global_member_pane == FocusPane::List
                     && !self.global_member_filter.is_empty() =>
@@ -3960,18 +4027,7 @@ impl App {
     }
 
     fn cycle_contributor_time_span(&mut self) {
-        self.contributor_time_span = self.contributor_time_span.next();
-        self.status = format!(
-            "{}: {}",
-            self.tt("Time span", "集計期間"),
-            match self.prefs.language {
-                Language::English => self.contributor_time_span.label_en(),
-                Language::Japanese => self.contributor_time_span.label_ja(),
-            }
-        );
-        if let Some(idx) = self.repo_index {
-            self.reload_repo(idx);
-        }
+        self.set_time_span(self.contributor_time_span.next());
     }
 
     /// Bilingual wording for a rejected query. The git layer reports *which*
@@ -4069,12 +4125,20 @@ impl App {
             .enumerate()
             .map(|(i, r)| (i, r.name.clone(), r.path.clone()))
             .collect();
-        let generation = self.global_gen.saturating_add(1);
-        self.global_gen = generation;
+        let generation = self.global_gen.fetch_add(1, Ordering::Relaxed) + 1;
         self.global_members_loading = true;
+        let time_span = self.contributor_time_span;
+        if time_span != self.global_span {
+            // Never show one period's counts under another period's name.
+            self.global_members.clear();
+            self.global_repos.clear();
+            self.global_span = time_span;
+        }
         self.status = self.tt("Aggregating members...", "メンバーを集計しています...");
         let job = Job::LoadGlobalMembers {
             generation,
+            latest: self.global_gen.clone(),
+            time_span,
             repos,
             members: self.members.clone(),
         };
@@ -4104,25 +4168,54 @@ impl App {
     }
 
     fn delete_repo(&mut self, i: usize) {
-        if i >= self.repos.len() {
-            return;
+        if i < self.repos.len() && self.remove_registrations(&[i]) {
+            self.status = self.tt("Repository removed.", "リポジトリを削除しました。");
         }
-        let removed = self.repos.remove(i);
-        // The ephemeral row shifts with everything after the deleted one, and
-        // ceases to exist if it *was* the deleted one. Updated before the
-        // write below, because that write is what filters on this index.
-        let previous_ephemeral = self.ephemeral_repo;
-        self.ephemeral_repo = match self.ephemeral_repo {
-            Some(e) if e == i => None,
-            Some(e) if e > i => Some(e - 1),
-            other => other,
-        };
+    }
+
+    /// Drop the registrations at `indices` (ascending) in one write. Nothing
+    /// changes, and the reason is shown, when that write fails.
+    fn remove_registrations(&mut self, indices: &[usize]) -> bool {
+        if indices.is_empty() {
+            return false;
+        }
+        let previous = (self.repos.clone(), self.ephemeral_repo);
+        let mut removed = Vec::new();
+        for &i in indices.iter().rev() {
+            removed.push((i, self.repos.remove(i)));
+            // The ephemeral row shifts with everything after the deleted one,
+            // and ceases to exist if it *was* the deleted one. Updated before
+            // the write below, because that write is what filters on this
+            // index.
+            self.ephemeral_repo = match self.ephemeral_repo {
+                Some(e) if e == i => None,
+                Some(e) if e > i => Some(e - 1),
+                other => other,
+            };
+        }
         if let Err(e) = self.try_persist_repos() {
-            self.repos.insert(i, removed);
-            self.ephemeral_repo = previous_ephemeral;
+            (self.repos, self.ephemeral_repo) = previous;
             self.error = Some(e);
-            return;
+            return false;
         }
+        for (i, repo) in removed {
+            self.forget_row(i, &repo);
+        }
+        // The cross-repository counts address repositories by position too.
+        self.global_gen.fetch_add(1, Ordering::Relaxed);
+        self.global_members_loading = false;
+        self.global_members.clear();
+        self.global_repos.clear();
+        self.home_selected = clamp_index(self.home_selected, self.filtered_home().len());
+        if self.settings_selected >= self.repos.len() && !self.repos.is_empty() {
+            self.settings_selected = self.repos.len() - 1;
+        }
+        self.refresh_home();
+        true
+    }
+
+    /// Move everything keyed by position in `repos` after row `i` was removed.
+    fn forget_row(&mut self, i: usize, removed: &Repository) {
         // Drop the on-disk caches too, so removing a repository doesn't leave
         // files behind that would be served if it is ever re-added.
         let _ = std::fs::remove_file(config::home_cache_path(&removed.path));
@@ -4164,12 +4257,6 @@ impl App {
             Some(idx) if idx > i => self.repo_index = Some(idx - 1),
             _ => {}
         }
-        self.home_selected = clamp_index(self.home_selected, self.filtered_home().len());
-        if self.settings_selected >= self.repos.len() && !self.repos.is_empty() {
-            self.settings_selected = self.repos.len() - 1;
-        }
-        self.status = self.tt("Repository removed.", "リポジトリを削除しました。");
-        self.refresh_home();
     }
 
     fn pull_selected_home(&mut self) {
@@ -4628,12 +4715,13 @@ impl App {
                     ));
                 }
             }
-            Msg::GlobalMembersLoaded { generation, list } => {
-                if generation != self.global_gen {
+            Msg::GlobalMembersLoaded { generation, stats } => {
+                if generation != self.global_gen.load(Ordering::Relaxed) {
                     return;
                 }
                 self.global_members_loading = false;
-                self.global_members = list;
+                self.global_members = stats.members;
+                self.global_repos = stats.repos;
                 self.global_member_selected = clamp_index(
                     self.global_member_selected,
                     self.filtered_global_members().len(),

@@ -146,9 +146,9 @@ footer a{color:var(--muted)}
 </section>
 <section id="versions">
 <h2>リリース版と開発版<a href="#versions" aria-label="link">#</a></h2>
-<p>このマニュアルはv0.6.0を説明します。インストーラは最新の公開リリースを取得します。初回ガイド、Homeの取得状態、Oメニュー、W一覧、未追跡ファイルの差分、中止できる走査はv0.4.0に含まれます。v0.5.1では一覧内検索を改善し、v0.5.3ではHunkへの対話的な端末引き渡しを回復し、v0.5.4ではコミットメッセージ全文と変更ファイル一覧をスクロールできるようにし、v0.6.0ではYのコピーメニューと枠なしの文字選択表示（v）を追加しました。<a href="https://github.com/orapli/git-dashboard-tui/blob/main/CHANGELOG.md">変更履歴</a>を参照してください。過去版は対応タグのREADMEで確認できます。開発用mainにはその後の未リリース変更が含まれる場合があります。</p>
+<p>このマニュアルはv0.7.0を説明します。インストーラは最新の公開リリースを取得します。初回ガイド、Homeの取得状態、Oメニュー、W一覧、未追跡ファイルの差分、中止できる走査はv0.4.0に含まれます。v0.5.1では一覧内検索を改善し、v0.5.3ではHunkへの対話的な端末引き渡しを回復し、v0.5.4ではコミットメッセージ全文と変更ファイル一覧をスクロールできるようにし、v0.6.0ではYのコピーメニューと枠なしの文字選択表示（v）を追加し、v0.7.0では人 × リポジトリのコミット数の表、期間の指定、存在しない登録の一括整理を追加しました。<a href="https://github.com/orapli/git-dashboard-tui/blob/main/CHANGELOG.md">変更履歴</a>を参照してください。過去版は対応タグのREADMEで確認できます。開発用mainにはその後の未リリース変更が含まれる場合があります。</p>
 <pre><code>cargo install --git https://github.com/orapli/git-dashboard-tui --branch main --locked</code></pre>
-<p>mainのビルドにはRust 1.88以上とネイティブのリンカ・ビルド環境が必要です。配布バイナリにはRustは不要です。インストーラでバージョンを固定する場合は <code>sh</code> を <code>VERSION=v0.6.0 sh</code> に置き換えます。</p>
+<p>mainのビルドにはRust 1.88以上とネイティブのリンカ・ビルド環境が必要です。配布バイナリにはRustは不要です。インストーラでバージョンを固定する場合は <code>sh</code> を <code>VERSION=v0.7.0 sh</code> に置き換えます。</p>
 </section>
 <section id="tasks">
 <h2>目的別の操作手順<a href="#tasks" aria-label="link">#</a></h2>
@@ -249,7 +249,7 @@ footer a{color:var(--muted)}
 <figure><img src="img/repo-branches.ja.svg" loading="lazy" alt="Branches — ローカルとリモート、最終コミットの作者・日時・件名付き。&lt;kbd&gt;Enter&lt;/kbd&gt; でそのブランチのログを表示します。"><figcaption>Branches — ローカルとリモート、最終コミットの作者・日時・件名付き。<kbd>Enter</kbd> でそのブランチのログを表示します。</figcaption></figure>
 <figure><img src="img/repo-tags.ja.svg" loading="lazy" alt="Tags — Commits と同じ選択方法で、2つ選んでその間の差分を比較できます。"><figcaption>Tags — Commits と同じ選択方法で、2つ選んでその間の差分を比較できます。</figcaption></figure>
 <figure><img src="img/repo-stash.ja.svg" loading="lazy" alt="Stash — &lt;kbd&gt;Enter&lt;/kbd&gt; で差分、&lt;kbd&gt;a&lt;/kbd&gt; で適用、&lt;kbd&gt;d&lt;/kbd&gt; は確認のうえ削除します。"><figcaption>Stash — <kbd>Enter</kbd> で差分、<kbd>a</kbd> で適用、<kbd>d</kbd> は確認のうえ削除します。</figcaption></figure>
-<figure><img src="img/repo-contributors.ja.svg" loading="lazy" alt="Contributors — 人ごとのコミット数。設定したメンバー一覧に従って別名を1人に統合します。&lt;kbd&gt;w&lt;/kbd&gt; で集計期間を切り替えられます。"><figcaption>Contributors — 人ごとのコミット数。設定したメンバー一覧に従って別名を1人に統合します。<kbd>w</kbd> で集計期間を切り替えられます。</figcaption></figure>
+<figure><img src="img/repo-contributors.ja.svg" loading="lazy" alt="Contributors — 人ごとのコミット数。設定したメンバー一覧に従って別名を1人に統合します。&lt;kbd&gt;w&lt;/kbd&gt; で集計期間を切り替え、&lt;kbd&gt;W&lt;/kbd&gt; で日付を指定できます。人 × リポジトリの表は、Home の &lt;"><figcaption>Contributors — 人ごとのコミット数。設定したメンバー一覧に従って別名を1人に統合します。<kbd>w</kbd> で集計期間を切り替え、<kbd>W</kbd> で日付を指定できます。人 × リポジトリの表は、Home の <kbd>M</kbd> に続けて <kbd>x</kbd> で表示します。</figcaption></figure>
 <figure><img src="img/repo-worktrees.ja.svg" loading="lazy" alt="Worktrees — 各ワークツリーのブランチ・HEAD・ロック状態。&lt;kbd&gt;Enter&lt;/kbd&gt; でそのワークツリーでシェルを開きます。"><figcaption>Worktrees — 各ワークツリーのブランチ・HEAD・ロック状態。<kbd>Enter</kbd> でそのワークツリーでシェルを開きます。</figcaption></figure>
 </section>
 <section id="diff">

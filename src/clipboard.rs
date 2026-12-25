@@ -141,6 +141,18 @@ pub fn copy_multiline(text: &str) -> Result<Copied, ClipboardError> {
     deliver(sanitize_multiline(text)?)
 }
 
+/// Copy tab-separated rows, keeping the tabs.
+pub fn copy_table(text: &str) -> Result<Copied, ClipboardError> {
+    let cleaned: String = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || (!c.is_control() && !is_invisible_or_bidi(*c)))
+        .collect();
+    if cleaned.trim().is_empty() {
+        return Err(ClipboardError::Empty);
+    }
+    deliver(cleaned)
+}
+
 fn deliver(text: String) -> Result<Copied, ClipboardError> {
     if copy_to_system(&text) {
         let via = Delivery::System;

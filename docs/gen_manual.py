@@ -303,9 +303,12 @@ SECTIONS = [
                 "Stash — <kbd>Enter</kbd> で差分、<kbd>a</kbd> で適用、<kbd>d</kbd> は確認のうえ削除します。")),
             ("shot", "repo-contributors", t(
                 "Contributors — commit counts per person, with aliases merged into one identity "
-                "using the member list you configure. <kbd>w</kbd> cycles the time span.",
+                "using the member list you configure. <kbd>w</kbd> cycles the time span and "
+                "<kbd>W</kbd> takes dates. For a table of people by repository, press "
+                "<kbd>M</kbd> on Home and then <kbd>x</kbd>.",
                 "Contributors — 人ごとのコミット数。設定したメンバー一覧に従って"
-                "別名を1人に統合します。<kbd>w</kbd> で集計期間を切り替えられます。")),
+                "別名を1人に統合します。<kbd>w</kbd> で集計期間を切り替え、<kbd>W</kbd> で日付を指定できます。"
+                "人 × リポジトリの表は、Home の <kbd>M</kbd> に続けて <kbd>x</kbd> で表示します。")),
             ("shot", "repo-worktrees", t(
                 "Worktrees — every linked worktree with its branch, HEAD and lock state. "
                 "<kbd>Enter</kbd> opens a shell there.",
@@ -952,7 +955,7 @@ def render_index() -> str:
            "git-dashboard-tui/main/install.sh | sh</code></pre>",
            '<p style="color:var(--muted);font-size:.93rem">Linux (x86_64, ARM64), macOS '
            "(Apple Silicon, Intel) and Windows (x64). Verifies the published SHA-256 and "
-           "never uses sudo. The shell installer supports Linux/macOS; Windows uses the release ZIP.</p><p>This site documents v0.6.0; the installer downloads the latest release. / このサイトはv0.6.0、インストーラは最新リリースを対象とします。 <a href='manual.html#versions'>Version details</a> · <a href='manual.ja.html#versions'>バージョンの説明</a></p></section>",
+           "never uses sudo. The shell installer supports Linux/macOS; Windows uses the release ZIP.</p><p>This site documents v0.7.0; the installer downloads the latest release. / このサイトはv0.7.0、インストーラは最新リリースを対象とします。 <a href='manual.html#versions'>Version details</a> · <a href='manual.ja.html#versions'>バージョンの説明</a></p></section>",
            "<section><h2>What it is</h2>", '<div class="grid">']
     for title, body in INDEX["points"]:
         out.append(f'<div class="card"><h3>{esc(title[EN])}</h3><p>{body[EN]}</p></div>')

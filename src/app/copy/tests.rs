@@ -338,6 +338,31 @@ fn screens_and_menus_never_use_the_terminal_default_colors() {
     app.nav_popup = false;
     app.confirm = Some(Confirm::DeleteRepo(0));
     assert_colored(&app, "confirmation");
+    app.confirm = Some(Confirm::ForgetMissing(vec!["/gone".into()]));
+    assert_colored(&app, "missing folders");
+    app.confirm = None;
+    app.input = Some(InputKind::TimeRange);
+    assert_colored(&app, "period prompt");
+    app.input = None;
+    app.screen = Screen::GlobalMembers;
+    app.global_matrix = true;
+    assert_colored(&app, "empty table");
+    app.global_repos = vec![ScannedRepo {
+        index: 0,
+        name: "demo".into(),
+        path: "/tmp/demo".into(),
+        scan: RepoScan::Failed,
+    }];
+    app.global_members = vec![GlobalMember {
+        canonical_name: "Ann".into(),
+        aliases: vec![],
+        is_active: true,
+        total_commits: 0,
+        repo_count: 0,
+        latest_commit_date: String::new(),
+        contributions: vec![],
+    }];
+    assert_colored(&app, "table");
 }
 
 /// The terminal paints the selection and keeps each cell's foreground, so only

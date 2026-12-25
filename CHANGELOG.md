@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 No changes yet.
 
+## [0.7.0] - 2026-12-26
+
+Commit counts by person, repository and period, and a clean-up for dead registrations.
+
+### Added
+
+- **Members × repositories table:** `x` on Global Members shows commit counts with people down
+  and repositories across, with totals. `h`/`l` move across, `Enter` opens the repository, and
+  `Y` copies the table for a spreadsheet or as Markdown. A repository that cannot be read shows
+  `?` instead of zero.
+- **Choose the period for commit counts:** `w` now also works on Global Members, and `W` there
+  and on Contributors takes dates such as `2026-10-01..2026-12-31` or `2026-12`.
+- **`D` on Home unregisters every repository whose folder no longer exists**, after listing
+  them. No file is deleted, and folders on a disk that is not mounted are left alone.
+
+### Changed
+
+- Global Members counts worktrees of one repository, and a repository registered twice, once.
+  Commits on any of the checked-out branches are included.
+- `W` on Contributors asks for a period instead of doing the same as `w`.
+
 ## [0.6.0] - 2026-12-26
 
 A copy-and-paste release: take text out of any screen, plus fixes to stash, diff and refresh.
@@ -568,7 +589,8 @@ externally; no released version was affected, as none of this had shipped.
 - Integration test suite running against real temporary Git repositories, plus CI on Linux,
   macOS, and Windows.
 
-[Unreleased]: https://github.com/orapli/git-dashboard-tui/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/orapli/git-dashboard-tui/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/orapli/git-dashboard-tui/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.4...v0.6.0
 [0.5.4]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/orapli/git-dashboard-tui/compare/v0.5.2...v0.5.3

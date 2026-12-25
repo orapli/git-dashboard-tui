@@ -482,6 +482,8 @@ fn jobs_route_to_the_worker_lane_that_owns_them() {
     assert!(
         Job::LoadGlobalMembers {
             generation: 0,
+            latest: Default::default(),
+            time_span: TimeSpan::All,
             repos: vec![],
             members: vec![],
         }

@@ -325,6 +325,7 @@ impl App {
                     }
                 }
             }
+            Screen::GlobalMembers if self.global_matrix => self.click_matrix(col, row),
             Screen::GlobalMembers => {
                 let vis = self.filtered_global_members();
                 if let Some(idx) = self
