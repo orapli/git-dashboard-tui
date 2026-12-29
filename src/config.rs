@@ -247,7 +247,7 @@ pub struct Preferences {
     // Recent range comparisons (capped per repo and overall)
     pub recent_compares: Vec<RecentCompare>,
     /// External diff tool. Empty = TUI builtin. `{path}` `{range}` `{base}` `{target}` `{file}`
-    /// expand. A bare `hunk` uses `hunk diff` (working tree or `aaaa..bbbb`)
+    /// expand. A bare `hunk` uses `hunk diff` (working tree or `aaaa...bbbb`)
     /// and `hunk show <hash>` (single commit). A space between refs is a file compare.
     #[serde(default)]
     pub diff_command: String,

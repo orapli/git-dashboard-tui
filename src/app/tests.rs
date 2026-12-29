@@ -1491,20 +1491,25 @@ fn home_selected_is_reclamped_when_a_background_load_shrinks_the_filtered_list()
 #[test]
 fn resolve_hunk_command_variants() {
     let repo = PathBuf::from("/tmp/repo");
-    let wt = resolve_diff_command("hunk", &repo, None, "WORKING_TREE").unwrap();
+    let wt = resolve_diff_command("hunk", &repo, &DiffRequest::working_tree(vec![])).unwrap();
     assert_eq!(wt.args, vec!["diff"]);
-    let show = resolve_diff_command("hunk", &repo, None, "abc123").unwrap();
+    let show = resolve_diff_command("hunk", &repo, &DiffRequest::revision("abc123")).unwrap();
     assert_eq!(show.args, vec!["show", "abc123"]);
-    let range = resolve_diff_command("hunk", &repo, Some("aaa"), "bbb").unwrap();
-    assert_eq!(range.args, vec!["diff", "aaa..bbb"]);
-    let templated =
-        resolve_diff_command("hunk show {base} {target}", &repo, Some("aaa"), "bbb").unwrap();
+    let range = resolve_diff_command("hunk", &repo, &DiffRequest::range("aaa", "bbb")).unwrap();
+    assert_eq!(range.args, vec!["diff", "aaa...bbb"]);
+    let templated = resolve_diff_command(
+        "hunk show {base} {target}",
+        &repo,
+        &DiffRequest::range("aaa", "bbb"),
+    )
+    .unwrap();
     assert_eq!(templated.args, vec!["diff", "aaa..bbb"]);
     for command in ["/opt/hunk/bin/hunkdiff", r"C:\Hunk\hunk.exe"] {
-        let resolved = resolve_diff_command(command, &repo, None, "abc123").unwrap();
+        let resolved =
+            resolve_diff_command(command, &repo, &DiffRequest::revision("abc123")).unwrap();
         assert_eq!(resolved.args, vec!["show", "abc123"]);
     }
-    assert!(resolve_diff_command("", &repo, None, "abc").is_err());
+    assert!(resolve_diff_command("", &repo, &DiffRequest::revision("abc")).is_err());
 }
 
 #[test]
@@ -3122,8 +3127,7 @@ fn diff_command_arguments_keep_spaces() {
     let ext = resolve_diff_command(
         "'/opt/My Tool/bin' --title 'a b' {path} {range}",
         std::path::Path::new("/tmp/my repo"),
-        None,
-        "WORKING_TREE",
+        &DiffRequest::working_tree(vec![]),
     )
     .unwrap();
     assert_eq!(ext.program, "/opt/My Tool/bin");

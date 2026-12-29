@@ -312,10 +312,14 @@ impl App {
             let (program, args) = ("rundll32", vec!["url.dll,FileProtocolHandler".into(), url]);
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             let (program, args) = ("xdg-open", vec![url]);
-            self.pending_external = Some(ExternalDiff {
-                program: program.into(),
-                args,
-                cwd: std::env::temp_dir(),
+            // A browser has its own window: the dashboard stays on screen.
+            self.pending_work_tool = Some(WorkTool {
+                command: ExternalDiff {
+                    program: program.into(),
+                    args,
+                    cwd: std::env::temp_dir(),
+                },
+                wait: false,
             });
         } else {
             self.error = Some(self.tt(
@@ -544,7 +548,7 @@ mod tests {
             assert!(text.contains(word), "{text}");
         }
         app.open_home_ci();
-        assert!(app.take_external().is_none());
+        assert!(app.take_work_tool().is_none());
         app.home_rows
             .get_mut(&0)
             .unwrap()
@@ -554,7 +558,7 @@ mod tests {
             .last_run_url = Some("https://github.com/a/b/actions/runs/1".into());
         app.open_home_ci();
         assert_eq!(
-            app.take_external().unwrap().args.last().unwrap(),
+            app.take_work_tool().unwrap().command.args.last().unwrap(),
             "https://github.com/a/b/actions/runs/1"
         );
     }

@@ -1,4 +1,5 @@
 pub mod copy;
+pub mod external;
 pub mod finder;
 pub mod handlers;
 pub mod helpers;
@@ -11,6 +12,7 @@ pub mod worker;
 pub mod workspace;
 
 pub use copy::*;
+pub use external::DiffRequest;
 pub use finder::*;
 pub use helpers::*;
 pub use matrix::*;
@@ -221,6 +223,9 @@ pub struct App {
     pending_member_name: Option<String>,
     editing_member_idx: Option<usize>,
     pending_external: Option<ExternalDiff>,
+    /// A program last opened in its own window, and when it was last looked
+    /// after; see `handle_focus_gained`.
+    window_tool: Option<(PathBuf, std::time::Instant)>,
     pending_terminal: Option<PathBuf>,
     pub tool_menu: Option<PathBuf>,
     /// Open custom-command editor (`x` from Settings or from the `O` menu).
@@ -390,6 +395,7 @@ impl App {
             pending_member_name: None,
             editing_member_idx: None,
             pending_external: None,
+            window_tool: None,
             pending_terminal: None,
             tool_menu: None,
             tool_editor: None,
@@ -655,6 +661,20 @@ impl App {
                 .map(|r| r.path.clone()),
             _ => None,
         }
+    }
+
+    /// Where the `O` menu and `e` work: as `current_work_path`, except that on
+    /// the Worktrees tab it is the selected worktree.
+    pub(super) fn tool_path(&self) -> Option<PathBuf> {
+        if self.screen == Screen::Repo
+            && self.repo_tab == RepoTab::Worktrees
+            && let Some(worktree) = self
+                .selected_item_index()
+                .and_then(|i| self.repo_data.as_ref()?.worktrees.get(i))
+        {
+            return Some(PathBuf::from(&worktree.path));
+        }
+        self.current_work_path()
     }
 
     pub fn diff_ignore_whitespace(&self) -> bool {
@@ -972,7 +992,7 @@ impl App {
                     ("n/p".into(), format!("hunk {hunk}")),
                     pair("[/]", "file", "ファイル"),
                     pair("tab", "pane", "ペイン"),
-                    pair("w", "ignore ws", "空白無視"),
+                    pair("e", "editor", "エディタ"),
                     back,
                     more,
                 ]
@@ -1246,8 +1266,16 @@ impl App {
                 Screen::Home | Screen::Repo | Screen::Diff | Screen::Workspace
             )
         {
-            if let Some(path) = self.current_work_path() {
+            if let Some(path) = self.tool_path() {
                 self.open_tool_menu(path);
+            }
+            return;
+        }
+        // The one hand-off frequent enough to skip the menu. On Home and in
+        // Settings `e` renames.
+        if key.code == KeyCode::Char('e') && matches!(self.screen, Screen::Repo | Screen::Diff) {
+            if let Some(path) = self.tool_path() {
+                self.launch_editor(&path);
             }
             return;
         }
@@ -1943,8 +1971,13 @@ impl App {
             KeyCode::Char(' ') | KeyCode::Char('t') if self.repo_tab == RepoTab::Contributors => {
                 self.toggle_contributor_active();
             }
-            KeyCode::Char('i') if self.repo_tab == RepoTab::Commits => {
-                self.open_selected_commit(true);
+            KeyCode::Char('i')
+                if matches!(
+                    self.repo_tab,
+                    RepoTab::Status | RepoTab::Commits | RepoTab::Tags | RepoTab::Stash
+                ) =>
+            {
+                self.activate_repo_item(true);
             }
             KeyCode::Char(' ') if self.repo_tab == RepoTab::Tags => self.toggle_tag_marker(),
             KeyCode::Char(' ') if self.repo_tab == RepoTab::Commits => self.toggle_commit_marker(),
@@ -1968,7 +2001,7 @@ impl App {
                     });
                 }
             }
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => self.activate_repo_item(),
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => self.activate_repo_item(false),
             _ => {}
         }
     }
@@ -2044,14 +2077,18 @@ impl App {
                     s.selected = len.saturating_sub(1);
                 }
             }
-            KeyCode::Enter => self.jump_to_search_hit(),
+            KeyCode::Enter => self.jump_to_search_hit(false),
+            KeyCode::Char('i') => self.jump_to_search_hit(true),
             _ => {}
         }
     }
 
     /// Open the repository the selected search hit belongs to, straight to
     /// that commit's diff.
-    fn jump_to_search_hit(&mut self) {
+    ///
+    /// With an external viewer the list stays put, so the next hit is one key
+    /// away when the viewer closes.
+    fn jump_to_search_hit(&mut self, force_builtin: bool) {
         let Some(hit) = self
             .commit_search
             .as_ref()
@@ -2074,6 +2111,10 @@ impl App {
                 ));
                 return;
             }
+        }
+        if !force_builtin && self.launch_external(hit.repo_index, &DiffRequest::revision(&hit.hash))
+        {
+            return;
         }
         if !self.open_repo_state(hit.repo_index) {
             return;
@@ -2837,7 +2878,8 @@ impl App {
         });
     }
 
-    fn activate_repo_item(&mut self) {
+    /// What `Enter` does; `force_builtin` (`i`) skips the external viewer.
+    fn activate_repo_item(&mut self, force_builtin: bool) {
         let Some(idx) = self.repo_index else {
             return;
         };
@@ -2845,10 +2887,19 @@ impl App {
         let data = self.repo_data.as_ref();
         match self.repo_tab {
             RepoTab::Status => {
-                let path = item.and_then(|i| data?.working_files.get(i).map(|f| f.path.clone()));
-                if let Some(path) = path
-                    && !self.launch_external(None, "WORKING_TREE")
-                {
+                let file = item.and_then(|i| {
+                    data?
+                        .working_files
+                        .get(i)
+                        .map(|f| (f.path.clone(), f.old_path.clone()))
+                });
+                if let Some((path, old_path)) = file {
+                    let files = old_path.into_iter().chain([path.clone()]).collect();
+                    if !force_builtin
+                        && self.launch_external(idx, &DiffRequest::working_tree(files))
+                    {
+                        return;
+                    }
                     self.open_diff(
                         idx,
                         None,
@@ -2862,8 +2913,12 @@ impl App {
             RepoTab::Commits => {
                 if let (Some(base), Some(target)) =
                     (self.commit_base.clone(), self.commit_target.clone())
-                    && !self.launch_external(Some(&base), &target)
                 {
+                    if !force_builtin
+                        && self.launch_external(idx, &DiffRequest::range(&base, &target))
+                    {
+                        return;
+                    }
                     self.open_diff(
                         idx,
                         Some(base.clone()),
@@ -2872,14 +2927,18 @@ impl App {
                         None,
                         format!("{base}...{target}"),
                     );
-                } else if self.commit_base.is_none() || self.commit_target.is_none() {
-                    self.open_selected_commit(false);
+                } else {
+                    self.open_selected_commit(force_builtin);
                 }
             }
             RepoTab::Tags => {
                 if let (Some(base), Some(target)) = (self.tag_base.clone(), self.tag_target.clone())
-                    && !self.launch_external(Some(&base), &target)
                 {
+                    if !force_builtin
+                        && self.launch_external(idx, &DiffRequest::range(&base, &target))
+                    {
+                        return;
+                    }
                     self.open_diff(
                         idx,
                         Some(base.clone()),
@@ -2906,6 +2965,11 @@ impl App {
                         .map(|st| (st.ref_name.clone(), st.message.clone()))
                 });
                 if let Some((stash_ref, message)) = stash {
+                    if !force_builtin
+                        && self.launch_external(idx, &DiffRequest::revision(&stash_ref))
+                    {
+                        return;
+                    }
                     self.open_commit_diff(idx, stash_ref, message);
                 }
             }
@@ -2934,7 +2998,7 @@ impl App {
         let Some((hash, message)) = commit else {
             return;
         };
-        if !force_builtin && self.launch_external(None, &hash) {
+        if !force_builtin && self.launch_external(idx, &DiffRequest::revision(&hash)) {
             return;
         }
         self.open_commit_diff(idx, hash, message);
@@ -3464,29 +3528,6 @@ impl App {
             path: repo.path.clone(),
             hash,
         });
-    }
-
-    fn launch_external(&mut self, base: Option<&str>, target: &str) -> bool {
-        let cmd = self.prefs.diff_command.trim();
-        if cmd.is_empty() {
-            return false;
-        }
-        let Some(idx) = self.repo_index else {
-            return false;
-        };
-        let Some(repo) = self.repos.get(idx) else {
-            return false;
-        };
-        match resolve_diff_command(cmd, &repo.path, base, target) {
-            Ok(ext) => {
-                self.pending_external = Some(ext);
-                true
-            }
-            Err(e) => {
-                self.error = Some(e);
-                false
-            }
-        }
     }
 
     fn begin_add_repo(&mut self) {

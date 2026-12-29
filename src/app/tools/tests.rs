@@ -3,7 +3,7 @@ use crate::config::Repository;
 use crate::git::{BranchInfo, ChangedFile, CommitSummary, GitOpState, Summary};
 use crossterm::event::KeyCode;
 
-fn repo(name: &str, path: &str) -> Repository {
+pub(in crate::app) fn repo(name: &str, path: &str) -> Repository {
     Repository {
         name: name.to_string(),
         path: PathBuf::from(path),
@@ -12,7 +12,7 @@ fn repo(name: &str, path: &str) -> Repository {
 }
 
 /// A real directory, so `local_tool_ready` (which insists on one) passes.
-fn temp_repo_dir(tag: &str) -> PathBuf {
+pub(in crate::app) fn temp_repo_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("gdt-tools-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -62,7 +62,7 @@ pub(in crate::app) fn snapshot() -> RepoSnapshot {
 }
 
 /// An app with one repository open on the Repo screen, its snapshot loaded.
-fn app_on_repo(dir: &Path) -> App {
+pub(in crate::app) fn app_on_repo(dir: &Path) -> App {
     let mut app = App::new();
     app.prefs.custom_commands.clear();
     app.repos = vec![repo("alpha", &dir.display().to_string())];
@@ -230,7 +230,7 @@ fn a_placeholder_without_a_value_refuses_and_keeps_the_menu_open() {
 }
 
 #[test]
-fn the_menu_documents_the_placeholders_in_both_languages() {
+fn custom_commands_show_in_the_menu_and_their_form_documents_placeholders() {
     let dir = temp_repo_dir("menu");
     let mut app = App::new();
     app.prefs.custom_commands = vec![CustomCommand {
@@ -241,19 +241,22 @@ fn the_menu_documents_the_placeholders_in_both_languages() {
     app.open_tool_menu(dir.clone());
 
     let en = app.tool_menu_lines().join("\n");
-    for placeholder in PLACEHOLDERS {
-        assert!(en.contains(placeholder), "{placeholder} missing from {en}");
-    }
     assert!(en.contains("1  jj: definitely-not-installed-9f3c log"));
     assert!(en.contains("not installed"), "{en}");
 
     app.set_language_for_test(crate::config::Language::Japanese);
     let ja = app.tool_menu_lines().join("\n");
-    for placeholder in PLACEHOLDERS {
-        assert!(ja.contains(placeholder));
-    }
-    assert!(ja.contains("プレースホルダ"), "{ja}");
     assert!(ja.contains("未導入"), "{ja}");
+
+    // The placeholders matter while a command is typed, not while one is
+    // picked.
+    app.open_tool_editor();
+    app.tool_editor.as_mut().unwrap().stage = EditStage::Command;
+    let form = app.tool_editor_lines().join("\n");
+    assert!(form.contains("プレースホルダ"), "{form}");
+    for placeholder in PLACEHOLDERS {
+        assert!(form.contains(placeholder), "{placeholder} missing: {form}");
+    }
 }
 
 #[test]
