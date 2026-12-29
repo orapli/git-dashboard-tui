@@ -3,7 +3,6 @@
 
 use super::App;
 use super::types::*;
-use crate::handoff::EditStage;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Longest text accepted from one paste. Every field is a single line, and an
@@ -69,12 +68,15 @@ impl App {
             'c' if ctrl => Some(key),
             // What Backspace sends on terminals that use ^H for it.
             'h' if ctrl => Some(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)),
+            // Line editing in a text field, half pages elsewhere.
+            'a' | 'e' | 'k' | 'u' | 'w' if ctrl && self.is_typing() => Some(key),
+            'd' | 'u' if ctrl && !self.is_typing() => Some(key),
             _ if ctrl || alt => None,
             _ => Some(key),
         }
     }
 
-    fn popup_open(&self) -> bool {
+    pub(super) fn popup_open(&self) -> bool {
         self.confirm.is_some()
             || self.input.is_some()
             || self.tool_editor.is_some()
@@ -104,12 +106,7 @@ impl App {
         if self.text_selection_mode {
             return;
         }
-        let typing = self.confirm.is_none()
-            && (self.input.is_some()
-                || self
-                    .tool_editor
-                    .as_ref()
-                    .is_some_and(|e| e.stage != EditStage::List));
+        let typing = self.is_typing();
         if !typing {
             self.post_status(self.tt(
                 "Paste ignored: no text field is open",
@@ -128,6 +125,7 @@ impl App {
             || std::path::Path::new(text).is_absolute())
         {
             self.input_buf.clear();
+            self.input_cursor = 0;
         }
         let mut chars = text.chars();
         for c in chars.by_ref().take(MAX_PASTE_CHARS) {

@@ -25,7 +25,10 @@ Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CH
 | `?` | Toggle Help dialog (contextual return) |
 | `/` | Live filter of the current view; the active query and shown/total count stay labelled in list headers. Commits and Branch Log keep surrounding rows visible |
 | `j` / `k` (or `↓` / `↑`) | Move selection |
-| `g` / `G` | Jump to top / bottom of list |
+| `g` / `G` (or `Home` / `End`) | Jump to top / bottom of list. In the Global Members matrix, `Home` / `End` go to the first / last column |
+| `PageUp` / `PageDown` | Move by one page. On Commits they scroll the commit pane instead |
+| `Ctrl+U` / `Ctrl+D` | Move by half a page |
+| **In a text field** | `←` / `→`, `Home` / `End` (`Ctrl+A` / `Ctrl+E`) and `Ctrl+←` / `Ctrl+→` move the cursor. `Delete` deletes forward, `Ctrl+W` the word or path component before the cursor, `Ctrl+U` / `Ctrl+K` everything before / after it. While filtering, `↑` / `↓` move through the matches |
 | `t` | Open `$SHELL` in the current repository<br>(except the Contributors tab, where `t` toggles member status) |
 | `y` | Copy the identifier for the current selection — the commit hash, branch, tag, stash ref, author e-mail, file path, worktree path or repository path, depending on where you are.<br>Home, repository details, the diff view, the worktree view and the tools menu; elsewhere it does nothing |
 | `Y` | Open the copy menu: the screen as shown, a whole pane including the lines out of view, the current diff hunk, the selected line, or a single hash or path. Pick with `1`–`9`, or `j`/`k` and `Enter` |

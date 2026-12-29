@@ -4,6 +4,7 @@ pub mod handlers;
 pub mod helpers;
 pub mod home;
 pub mod matrix;
+pub mod navigation;
 pub mod safety;
 pub mod tools;
 pub mod types;
@@ -14,6 +15,7 @@ pub use copy::*;
 pub use finder::*;
 pub use helpers::*;
 pub use matrix::*;
+pub use navigation::*;
 pub use safety::*;
 pub use types::*;
 pub use worker::*;
@@ -193,6 +195,15 @@ pub struct App {
     pub path_completion_idx: usize,
     input: Option<InputKind>,
     input_buf: String,
+    /// Cursor in `input_buf`, in characters from its end.
+    input_cursor: usize,
+    /// Row each repository tab was left on, as an index into its unfiltered
+    /// data.
+    tab_rows: HashMap<RepoTab, usize>,
+    /// First visible row of the diff screen's file and hunk lists.
+    pub diff_offsets: std::cell::Cell<(usize, usize)>,
+    /// The status line as last seen, and since when. See `expire_status`.
+    status_since: Option<(String, std::time::Instant)>,
     confirm: Option<Confirm>,
     /// Outcomes of the latest pulls, fetches and stash operations, cleared
     /// when the next one starts with nothing else running.
@@ -233,6 +244,10 @@ pub struct App {
     pending_worktree_note: Option<String>,
     pending_work_tool: Option<WorkTool>,
     preview_seq: u64,
+    /// `preview_seq` and `diff_seq` as the worker sees them, so that it can
+    /// skip what the user has already moved past.
+    preview_newest: Arc<AtomicU64>,
+    diff_newest: Arc<AtomicU64>,
     job_tx: Sender<Job>,
     bulk_tx: Sender<Job>,
     home_tx: Sender<Job>,
@@ -375,6 +390,10 @@ impl App {
             path_completion_idx: 0,
             input: None,
             input_buf: String::new(),
+            input_cursor: 0,
+            tab_rows: HashMap::new(),
+            diff_offsets: std::cell::Cell::new((0, 0)),
+            status_since: None,
             confirm: None,
             op_results: Vec::new(),
             op_details: false,
@@ -399,6 +418,8 @@ impl App {
             pending_worktree_note: None,
             pending_work_tool: None,
             preview_seq: 0,
+            preview_newest: Arc::new(AtomicU64::new(0)),
+            diff_newest: Arc::new(AtomicU64::new(0)),
             job_tx,
             bulk_tx,
             home_tx,
@@ -1044,10 +1065,14 @@ impl App {
         }
     }
 
-    pub fn drain_messages(&mut self) {
+    /// Apply every result that has arrived, reporting whether there was one.
+    pub fn drain_messages(&mut self) -> bool {
+        let mut any = false;
         while let Ok(msg) = self.msg_rx.try_recv() {
             self.apply_msg(msg);
+            any = true;
         }
+        any
     }
 
     fn navigate_back(&mut self) {
@@ -1060,11 +1085,7 @@ impl App {
             Screen::GlobalMembers if self.global_member_pane == FocusPane::Content => {
                 self.global_member_pane = FocusPane::List;
             }
-            Screen::Diff => {
-                self.diff = None;
-                self.screen = Screen::Repo;
-                self.focus = FocusPane::List;
-            }
+            Screen::Diff => self.leave_diff(),
             Screen::Repo => {
                 self.repo_data = None;
                 self.repo_index = None;
@@ -1189,6 +1210,15 @@ impl App {
             self.handle_ctrl_c();
             return;
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && let KeyCode::Char(c) = key.code
+            && !self.is_typing()
+        {
+            if !self.popup_open() && !self.text_selection_mode {
+                self.half_page(if c == 'd' { 1 } else { -1 });
+            }
+            return;
+        }
         if self.confirm.is_some() {
             self.handle_confirm(key);
             return;
@@ -1251,6 +1281,9 @@ impl App {
             }
             return;
         }
+        if self.handle_paging(&key) {
+            return;
+        }
         if self.screen == Screen::Help {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('?') | KeyCode::Backspace | KeyCode::Char('q') => {
@@ -1261,8 +1294,7 @@ impl App {
                 }
                 KeyCode::Down | KeyCode::Char('j') => self.scroll_help_by(1),
                 KeyCode::Up | KeyCode::Char('k') => self.scroll_help_by(-1),
-                KeyCode::PageDown | KeyCode::Char(' ') => self.scroll_help_by(10),
-                KeyCode::PageUp => self.scroll_help_by(-10),
+                KeyCode::Char(' ') => self.scroll_help_by(self.page()),
                 KeyCode::Char('g') => self.help_scroll.set(0),
                 // The renderer clamps to the real content height, so asking
                 // for more than exists is safe and lands on the last page.
@@ -1576,8 +1608,12 @@ impl App {
     }
 
     fn handle_input(&mut self, key: KeyEvent) {
+        if self.handle_line_key(&key) {
+            return;
+        }
         match key.code {
             KeyCode::Esc => {
+                self.input_cursor = 0;
                 let kind = self.input.take();
                 self.input_buf.clear();
                 self.path_completions.clear();
@@ -1586,8 +1622,7 @@ impl App {
                 self.editing_repo_group_idx = None;
                 if matches!(kind, Some(InputKind::Filter)) {
                     if self.screen == Screen::Home {
-                        self.home_filter.clear();
-                        self.home_selected = 0;
+                        self.clear_home_filter_preserve_selection();
                     } else if self.screen == Screen::GlobalMembers {
                         self.clear_global_member_filter_preserve_selection();
                     } else if self.screen == Screen::Repo {
@@ -1634,37 +1669,19 @@ impl App {
                     }
                     if let Some(comp) = self.path_completions.get(self.path_completion_idx) {
                         self.input_buf = comp.clone();
+                        self.input_cursor = 0;
                     }
                 }
             }
             KeyCode::Enter => {
+                self.input_cursor = 0;
+                if self.confirm_live_filter() {
+                    return;
+                }
                 let kind = self.input.take();
                 self.path_completions.clear();
                 let buf = std::mem::take(&mut self.input_buf);
                 match kind {
-                    Some(InputKind::Filter) => {
-                        if self.screen == Screen::Home {
-                            self.home_filter = buf;
-                            self.home_selected = 0;
-                        } else if self.screen == Screen::GlobalMembers {
-                            self.global_member_filter = buf;
-                            self.global_member_selected = 0;
-                            self.global_member_repo_selected = 0;
-                        } else {
-                            self.list_filter = buf;
-                            self.list_selected = 0;
-                        }
-                    }
-                    Some(InputKind::FinderFilter) => {
-                        if let Some(finder) = self.repo_finder.as_mut() {
-                            finder.filter = buf;
-                            finder.selected_idx = 0;
-                        }
-                    }
-                    Some(InputKind::CommitFilter) => {
-                        self.commit_filter = buf;
-                        self.select_first_commit_match();
-                    }
                     Some(InputKind::CommitSearchQuery) => {
                         self.run_commit_search(buf);
                     }
@@ -1683,16 +1700,6 @@ impl App {
                     Some(InputKind::AddMemberName) => self.finish_add_member_name(buf),
                     Some(InputKind::AddMemberAliases) => self.finish_add_member_aliases(buf),
                     Some(InputKind::EditMemberAliases) => self.finish_edit_member_aliases(buf),
-                    Some(InputKind::WorkspaceQuery) => {
-                        self.workspace.filter = buf;
-                        self.workspace.selected = 0;
-                    }
-                    Some(InputKind::LogFilter) => {
-                        if let Some(log) = self.log.as_mut() {
-                            log.filter = buf;
-                        }
-                        self.select_first_log_match();
-                    }
                     Some(InputKind::WorktreeNote) => self.finish_worktree_note(buf),
                     Some(InputKind::EditorCommand) => {
                         self.prefs.editor_command = buf.trim().to_string();
@@ -1711,71 +1718,8 @@ impl App {
                             )
                         };
                     }
-                    None => {}
-                }
-            }
-            KeyCode::Backspace => {
-                self.path_completions.clear();
-                self.input_buf.pop();
-                if matches!(self.input, Some(InputKind::Filter)) {
-                    if self.screen == Screen::Home {
-                        self.home_filter.clone_from(&self.input_buf);
-                        self.home_selected = 0;
-                    } else if self.screen == Screen::GlobalMembers {
-                        self.global_member_filter.clone_from(&self.input_buf);
-                        self.global_member_selected = 0;
-                        self.global_member_repo_selected = 0;
-                    } else {
-                        self.list_filter.clone_from(&self.input_buf);
-                        self.list_selected = 0;
-                    }
-                } else if matches!(self.input, Some(InputKind::FinderFilter))
-                    && let Some(finder) = self.repo_finder.as_mut()
-                {
-                    finder.filter.clone_from(&self.input_buf);
-                    finder.selected_idx = 0;
-                } else if matches!(self.input, Some(InputKind::CommitFilter)) {
-                    self.commit_filter.clone_from(&self.input_buf);
-                    self.select_first_commit_match();
-                } else if matches!(self.input, Some(InputKind::WorkspaceQuery)) {
-                    self.workspace.filter.clone_from(&self.input_buf);
-                } else if matches!(self.input, Some(InputKind::LogFilter)) {
-                    if let Some(log) = self.log.as_mut() {
-                        log.filter.clone_from(&self.input_buf);
-                    }
-                    self.select_first_log_match();
-                }
-            }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.path_completions.clear();
-                self.input_buf.push(c);
-                if matches!(self.input, Some(InputKind::Filter)) {
-                    if self.screen == Screen::Home {
-                        self.home_filter.clone_from(&self.input_buf);
-                        self.home_selected = 0;
-                    } else if self.screen == Screen::GlobalMembers {
-                        self.global_member_filter.clone_from(&self.input_buf);
-                        self.global_member_selected = 0;
-                        self.global_member_repo_selected = 0;
-                    } else {
-                        self.list_filter.clone_from(&self.input_buf);
-                        self.list_selected = 0;
-                    }
-                } else if matches!(self.input, Some(InputKind::FinderFilter))
-                    && let Some(finder) = self.repo_finder.as_mut()
-                {
-                    finder.filter.clone_from(&self.input_buf);
-                    finder.selected_idx = 0;
-                } else if matches!(self.input, Some(InputKind::CommitFilter)) {
-                    self.commit_filter.clone_from(&self.input_buf);
-                    self.select_first_commit_match();
-                } else if matches!(self.input, Some(InputKind::WorkspaceQuery)) {
-                    self.workspace.filter.clone_from(&self.input_buf);
-                } else if matches!(self.input, Some(InputKind::LogFilter)) {
-                    if let Some(log) = self.log.as_mut() {
-                        log.filter.clone_from(&self.input_buf);
-                    }
-                    self.select_first_log_match();
+                    // Filters were taken care of above.
+                    _ => {}
                 }
             }
             _ => {}
@@ -1790,8 +1734,7 @@ impl App {
                 self.reload_workspace();
             }
             KeyCode::Esc if !self.home_filter.is_empty() => {
-                self.home_filter.clear();
-                self.home_selected = 0;
+                self.clear_home_filter_preserve_selection();
             }
             KeyCode::Char('s') => {
                 self.settings_selected = 0;
@@ -1976,11 +1919,7 @@ impl App {
     fn handle_diff(&mut self, key: KeyEvent) {
         let has_hunks = self.diff.as_ref().is_some_and(|d| !d.hunks.is_empty());
         match key.code {
-            KeyCode::Esc | KeyCode::Backspace => {
-                self.diff = None;
-                self.screen = Screen::Repo;
-                self.focus = FocusPane::List;
-            }
+            KeyCode::Esc | KeyCode::Backspace => self.leave_diff(),
             KeyCode::Char('t') | KeyCode::Char('T') => {
                 self.open_terminal_for_current_repo();
             }
@@ -1994,9 +1933,7 @@ impl App {
             KeyCode::Char(']') => self.diff_change_file(1),
             KeyCode::Down | KeyCode::Char('j') => self.diff_move(1),
             KeyCode::Up | KeyCode::Char('k') => self.diff_move(-1),
-            KeyCode::PageDown => self.diff_move(20),
-            KeyCode::Char(' ') if self.focus == FocusPane::Content => self.diff_move(20),
-            KeyCode::PageUp => self.diff_move(-20),
+            KeyCode::Char(' ') if self.focus == FocusPane::Content => self.diff_move(self.page()),
             KeyCode::Char('g') => self.diff_home_end(true),
             KeyCode::Char('G') => self.diff_home_end(false),
             KeyCode::Char('n') => self.next_hunk(1),
@@ -2123,16 +2060,7 @@ impl App {
                     log.scroll = log.scroll.saturating_sub(1);
                 }
             }
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                if let Some(log) = self.log.as_mut() {
-                    log.scroll = (log.scroll + 20).min(max);
-                }
-            }
-            KeyCode::PageUp => {
-                if let Some(log) = self.log.as_mut() {
-                    log.scroll = log.scroll.saturating_sub(20);
-                }
-            }
+            KeyCode::Char(' ') => self.move_by(self.page()),
             KeyCode::Char('g') => {
                 if let Some(log) = self.log.as_mut() {
                     log.scroll = 0;
@@ -2396,14 +2324,6 @@ impl App {
         } else {
             current.saturating_sub(delta.unsigned_abs())
         });
-    }
-
-    fn switch_tab(&mut self, tab: RepoTab) {
-        self.repo_tab = tab;
-        self.list_selected = 0;
-        self.list_filter.clear();
-        self.commit_filter.clear();
-        self.after_list_move();
     }
 
     fn diff_move(&mut self, delta: isize) {
@@ -2756,6 +2676,7 @@ impl App {
         self.list_selected = 0;
         self.list_filter.clear();
         self.commit_filter.clear();
+        self.tab_rows.clear();
         self.tag_base = None;
         self.tag_target = None;
         self.commit_base = None;
@@ -2945,6 +2866,7 @@ impl App {
             return;
         };
         self.diff_seq += 1;
+        self.diff_newest.store(self.diff_seq, Ordering::Relaxed);
         let seq = self.diff_seq;
         self.diff = Some(DiffView {
             title: format!("{hash}  {message}"),
@@ -2986,6 +2908,7 @@ impl App {
             return;
         };
         self.diff_seq += 1;
+        self.diff_newest.store(self.diff_seq, Ordering::Relaxed);
         let seq = self.diff_seq;
         self.diff = Some(DiffView {
             title,
@@ -3026,6 +2949,7 @@ impl App {
             return;
         };
         self.diff_seq += 1;
+        self.diff_newest.store(self.diff_seq, Ordering::Relaxed);
         diff.loading = true;
         diff.error = None;
         diff.pending_scroll_restore = Some(diff.scroll);
@@ -3062,6 +2986,7 @@ impl App {
             return;
         };
         self.diff_seq += 1;
+        self.diff_newest.store(self.diff_seq, Ordering::Relaxed);
         let seq = self.diff_seq;
         diff.loading = true;
         diff.scroll = 0;
@@ -3072,6 +2997,7 @@ impl App {
         diff.pending_scroll_restore = None;
         let job = Job::LoadDiff {
             seq,
+            newest: Arc::clone(&self.diff_newest),
             path: repo.path.clone(),
             base: diff.base.clone(),
             target: diff.target.clone(),
@@ -3117,6 +3043,7 @@ impl App {
         };
         let job = Job::LoadBlame {
             seq,
+            newest: Arc::clone(&self.diff_newest),
             path: repo.path.clone(),
             blame_ref,
             file: file.path.clone(),
@@ -3458,9 +3385,12 @@ impl App {
             return;
         };
         self.preview_seq += 1;
+        self.preview_newest
+            .store(self.preview_seq, Ordering::Relaxed);
         let seq = self.preview_seq;
         self.send_job(Job::LoadCommitPreview {
             seq,
+            newest: Arc::clone(&self.preview_newest),
             path: repo.path.clone(),
             hash,
         });

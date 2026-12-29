@@ -382,6 +382,7 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
         }
         Job::LoadDiff {
             seq,
+            newest,
             path,
             base,
             target,
@@ -391,6 +392,9 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
             ignore_whitespace,
             full,
         } => {
+            if newest.load(Ordering::Relaxed) != seq {
+                return None;
+            }
             let result = git::get_moved_file_diff(
                 &path,
                 base.as_deref(),
@@ -404,10 +408,14 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
         }
         Job::LoadBlame {
             seq,
+            newest,
             path,
             blame_ref,
             file,
         } => {
+            if newest.load(Ordering::Relaxed) != seq {
+                return None;
+            }
             let result = git::get_file_blame(&path, &blame_ref, &file);
             Msg::BlameLoaded { seq, result }
         }
@@ -492,7 +500,15 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
                 total_truncated: result.total_truncated,
             }
         }
-        Job::LoadCommitPreview { seq, path, hash } => {
+        Job::LoadCommitPreview {
+            seq,
+            newest,
+            path,
+            hash,
+        } => {
+            if newest.load(Ordering::Relaxed) != seq {
+                return None;
+            }
             let header = git::get_commit_show(&path, &hash);
             let files = git::get_changed_files(&path, None, &hash, false);
             Msg::CommitPreviewLoaded {
