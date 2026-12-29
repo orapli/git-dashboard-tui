@@ -10,7 +10,7 @@ and pull-request signals, and a Home row that distinguishes unknown from fine.
 The title bar provides buttons for Back, Home, and Navigate. Navigate opens Settings,
 Worktrees, Global Members, or Commit Search; `Esc` closes its menu.
 
-Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
+Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CHANGELOG.md#unreleased). [User manual](manual.html) · [README](../README.md)
 
 ## Keybindings
 
@@ -18,7 +18,9 @@ Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
 
 | Key | Action |
 |---|---|
-| `q` / `Ctrl+C` | Quit application |
+| `q` / `Ctrl+C` | Quit. Asks first while a pull, fetch or stash operation is running. With a dialog or menu open, `Ctrl+C` closes it instead |
+| `!` | Show the full results of the last pull, fetch or stash operation |
+| **Paste** | Goes into the open text field, on one line. Ignored when no field is open |
 | `Esc` / `h` / `←` | Back to previous screen / Clear filter |
 | `?` | Toggle Help dialog (contextual return) |
 | `/` | Live filter of the current view; the active query and shown/total count stay labelled in list headers. Commits and Branch Log keep surrounding rows visible |
@@ -45,7 +47,7 @@ Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
 |---|---|
 | `Enter` | Open selected repository |
 | `a` / `A` | Add repository by path / Launch **Repository Finder** (scan folder) |
-| `d` | Remove selected repository |
+| `d` | Unregister the selected repository, after confirmation. No file is deleted. Not available while a pull or fetch is running |
 | `D` | Unregister every repository whose folder no longer exists, after listing them. Only registrations are removed, never files. Folders on a disk that is not mounted are left alone |
 | `e` | Rename repository alias |
 | `o` | Cycle sort order — name, branch, sync, dirty, updated, each ↑ and ↓. The sorted column is marked ▲ / ▼ in the header, and can also be set by clicking it. |
@@ -57,7 +59,7 @@ Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
 | `S` | **Cross-repo commit message search** |
 | `M` | Open **Global Cross-Repo Team Analytics** |
 | `p` / `f` | `git pull` / `git fetch` selected repo. While one runs, the repository's Sync cell shows a spinner and the operation name, and the title bar counts the jobs still going |
-| `P` / `F` | Bulk `git pull` / `git fetch` across all filtered repos |
+| `P` / `F` | Bulk `git pull` / `git fetch` across all filtered repos. `P` lists them and asks first. The footer counts successes and failures; `!` shows each one |
 | `r` | Reload all repository rows |
 | `t` / `T` | Open `$SHELL` in selected repository |
 | `s` | Open Settings |
@@ -83,7 +85,7 @@ Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
 | | `Esc` | Clear the commit find; press again to leave the repository |
 | **Branches** (`3`) | `Enter` | View interactive oneline branch log |
 | **Tags** (`4`) | `Space` / `Enter` | Select tag range / Compare tags |
-| **Stash** (`5`) | `Enter` / `a` / `d` | Inspect stash diff / Apply stash / Drop stash |
+| **Stash** (`5`) | `Enter` / `a` / `d` | Inspect stash diff / Apply stash / Drop stash. Apply and drop ask first |
 | **Contributors** (`6`) | `w` | Cycle time period (**All** / **1w** / **1m** / **3m**) |
 | | `W` | Type a period; see [Global Members](#6-global-members-m-from-home) |
 | | `Space` / `t` | Toggle active/inactive member status |
@@ -125,7 +127,7 @@ Covers v0.7.0. [User manual](manual.html) · [README](../README.md)
 | `A` | Launch **Repository Finder** (Repositories tab) |
 | `g` | Edit repository group (Repositories tab) |
 | `e` | Rename repository / edit member aliases |
-| `d` | Delete selected repository / member |
+| `d` | Unregister the selected repository / delete the selected member |
 | `Space` / `t` | Toggle member active status (Members tab) |
 | `c` | Set external diff tool (empty = built-in viewer) |
 | `x` | Add, edit or delete user-defined work-tool commands |

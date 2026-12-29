@@ -4,6 +4,7 @@ pub mod handlers;
 pub mod helpers;
 pub mod home;
 pub mod matrix;
+pub mod safety;
 pub mod tools;
 pub mod types;
 pub mod worker;
@@ -13,6 +14,7 @@ pub use copy::*;
 pub use finder::*;
 pub use helpers::*;
 pub use matrix::*;
+pub use safety::*;
 pub use types::*;
 pub use worker::*;
 
@@ -192,6 +194,14 @@ pub struct App {
     input: Option<InputKind>,
     input_buf: String,
     confirm: Option<Confirm>,
+    /// Outcomes of the latest pulls, fetches and stash operations, cleared
+    /// when the next one starts with nothing else running.
+    pub op_results: Vec<OpResult>,
+    /// The `!` popup listing them in full.
+    pub op_details: bool,
+    pub op_scroll: std::cell::Cell<usize>,
+    /// Repository name of the stash operation that has not reported back.
+    stash_running: Option<String>,
     help_return: Option<Screen>,
     home_gen: Arc<AtomicU64>,
     /// Next issue order to hand a `LoadHome` for this row, and the newest one
@@ -361,6 +371,10 @@ impl App {
             input: None,
             input_buf: String::new(),
             confirm: None,
+            op_results: Vec::new(),
+            op_details: false,
+            op_scroll: std::cell::Cell::new(0),
+            stash_running: None,
             help_return: None,
             home_gen,
             pending_add_path: None,
@@ -758,44 +772,6 @@ impl App {
         }
     }
 
-    pub fn confirm_message(&self) -> Option<String> {
-        match &self.confirm {
-            Some(Confirm::ForgetMissing(paths)) => Some(self.tt(
-                &format!("Unregister {} missing folders? [y/n]", paths.len()),
-                &format!("存在しない {} 件の登録を外しますか？ [y/n]", paths.len()),
-            )),
-            &Some(Confirm::DeleteRepo(i)) => {
-                let name = self.repos.get(i).map(|r| r.name.as_str()).unwrap_or("?");
-                Some(format!("{} ({name}) [y/n]", self.t("confirm_delete_repo")))
-            }
-            &Some(Confirm::DeleteMember(i)) => {
-                let name = self
-                    .members
-                    .get(i)
-                    .map(|m| m.canonical_name.as_str())
-                    .unwrap_or("?");
-                Some(format!(
-                    "{} ({name}) [y/n]",
-                    self.tt("Delete this member?", "このメンバーを削除しますか？")
-                ))
-            }
-            Some(Confirm::DropStash { .. }) => Some(self.tt(
-                "Drop this stash? [y/n]",
-                "この stash を削除しますか？ [y/n]",
-            )),
-            None => None,
-        }
-    }
-
-    /// What exactly the pending confirmation would act on, when the question
-    /// itself has no room to say so.
-    pub fn confirm_detail(&self) -> Option<&str> {
-        match &self.confirm {
-            Some(Confirm::DropStash { label, .. }) => Some(label),
-            _ => None,
-        }
-    }
-
     pub fn filtered_home(&self) -> Vec<usize> {
         let mut idx =
             filter_repo_indices(&self.repos, &self.home_filter, self.group_filter.as_deref());
@@ -840,6 +816,34 @@ impl App {
                 }
             }
             return h;
+        }
+        // A popup takes every key, so the hints of the screen behind it would
+        // name keys that do nothing.
+        if let Some(view) = self.confirm_view() {
+            return vec![("y".into(), view.action), pair("n/Esc", "cancel", "やめる")];
+        }
+        if self.is_adding_repo() {
+            return vec![
+                pair("type/paste", "text", "文字を入力"),
+                pair("enter", "ok", "確定"),
+                pair("esc", "cancel", "やめる"),
+            ];
+        }
+        if self.nav_popup {
+            return vec![
+                pair("j/k", "move", "移動"),
+                pair("enter", "go", "開く"),
+                pair("esc", "close", "閉じる"),
+            ];
+        }
+        if self.op_details {
+            return vec![
+                pair("j/k", "scroll", "スクロール"),
+                pair("esc", "close", "閉じる"),
+            ];
+        }
+        if self.tool_menu.is_some() || self.tool_editor.is_some() || self.copy_menu.is_some() {
+            return vec![pair("esc", "close", "閉じる")];
         }
         if self.screen == Screen::Repo && self.is_commit_filtering() {
             return vec![
@@ -960,7 +964,13 @@ impl App {
                 });
                 h.push(pair("y/Y", "copy/menu", "コピー/メニュー"));
                 h.push(pair("v", "select text", "文字選択"));
-                h.push(pair("t", "shell", "シェル"));
+                h.push(pair("p/f", "pull/fetch", "pull/fetch"));
+                // `t` means something else on these two tabs.
+                match self.repo_tab {
+                    RepoTab::Contributors => h.push(pair("T", "shell", "シェル")),
+                    RepoTab::Worktrees => {}
+                    _ => h.push(pair("t", "shell", "シェル")),
+                }
                 h.push(pair("r", "reload", "再読込"));
                 h.push(pair("/", "filter", "絞込"));
                 h.push(pair("?", "help", "ヘルプ"));
@@ -1005,7 +1015,7 @@ impl App {
                 if self.settings_tab == SettingsTab::Repositories {
                     h.push(pair("a/A", "add/bulk", "追加/一括"));
                     h.push(pair("g", "group", "グループ"));
-                    h.push(pair("d", "del", "削除"));
+                    h.push(pair("d", "unregister", "登録を外す"));
                 } else {
                     h.push(pair("space/t", "active", "在籍切替"));
                     h.push(pair("a/e/d", "add/edit/del", "追加/編集/削除"));
@@ -1235,6 +1245,13 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        let Some(key) = self.filter_modifiers(key) else {
+            return;
+        };
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.handle_ctrl_c();
+            return;
+        }
         if self.confirm.is_some() {
             self.handle_confirm(key);
             return;
@@ -1256,6 +1273,10 @@ impl App {
             return;
         }
         if self.handle_navigation_popup(key) {
+            return;
+        }
+        if self.op_details {
+            self.handle_op_details(key);
             return;
         }
         if self.text_selection_mode {
@@ -1293,10 +1314,6 @@ impl App {
             }
             return;
         }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.should_quit = true;
-            return;
-        }
         if self.screen == Screen::Help {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('?') | KeyCode::Backspace | KeyCode::Char('q') => {
@@ -1322,7 +1339,11 @@ impl App {
             return;
         }
         if key.code == KeyCode::Char('q') {
-            self.should_quit = true;
+            self.request_quit();
+            return;
+        }
+        if key.code == KeyCode::Char('!') {
+            self.open_op_details();
             return;
         }
         if key.code == KeyCode::Char('?') {
@@ -1584,6 +1605,15 @@ impl App {
                     Some(Confirm::DeleteRepo(i)) => self.delete_repo(i),
                     Some(Confirm::ForgetMissing(paths)) => self.forget_missing(&paths),
                     Some(Confirm::DeleteMember(i)) => self.delete_member(i),
+                    Some(Confirm::DeleteCommand(i)) => self.delete_custom_command(i),
+                    Some(Confirm::BulkPull(rows)) => self.start_sync(&rows, Activity::Pull),
+                    Some(Confirm::Quit) => self.should_quit = true,
+                    Some(Confirm::ApplyStash {
+                        repo_idx,
+                        stash_ref,
+                        stash_hash,
+                        ..
+                    }) => self.apply_stash(repo_idx, stash_ref, stash_hash),
                     Some(Confirm::DropStash {
                         repo_idx,
                         stash_ref,
@@ -1850,11 +1880,11 @@ impl App {
             KeyCode::Char('e') => self.begin_rename_home(),
             KeyCode::Char('d') => {
                 if let Some(&idx) = self.filtered_home().get(self.home_selected) {
-                    self.confirm = Some(Confirm::DeleteRepo(idx));
+                    self.ask_delete_repo(idx);
                 }
             }
             KeyCode::Char('D') => self.begin_forget_missing(),
-            KeyCode::Char('P') => self.bulk_pull(),
+            KeyCode::Char('P') => self.ask_bulk_pull(),
             KeyCode::Char('F') => self.bulk_fetch(),
             KeyCode::Char('p') => self.pull_selected_home(),
             KeyCode::Char('f') => self.fetch_selected_home(),
@@ -1973,17 +2003,23 @@ impl App {
             }
             KeyCode::Char(' ') if self.repo_tab == RepoTab::Tags => self.toggle_tag_marker(),
             KeyCode::Char(' ') if self.repo_tab == RepoTab::Commits => self.toggle_commit_marker(),
-            KeyCode::Char('a') if self.repo_tab == RepoTab::Stash => self.apply_selected_stash(),
+            KeyCode::Char('a') if self.repo_tab == RepoTab::Stash => {
+                if let Some((repo_idx, stash_ref, stash_hash, label)) = self.selected_stash() {
+                    self.confirm = Some(Confirm::ApplyStash {
+                        repo_idx,
+                        stash_ref,
+                        stash_hash,
+                        label,
+                    });
+                }
+            }
             KeyCode::Char('d') if self.repo_tab == RepoTab::Stash => {
-                if let (Some(idx), Some(item)) = (self.repo_index, self.selected_item_index())
-                    && let Some(data) = self.repo_data.as_ref()
-                    && let Some(st) = data.stashes.get(item)
-                {
+                if let Some((repo_idx, stash_ref, stash_hash, label)) = self.selected_stash() {
                     self.confirm = Some(Confirm::DropStash {
-                        repo_idx: idx,
-                        stash_ref: st.ref_name.clone(),
-                        stash_hash: st.hash.clone(),
-                        label: format!("{}: {}", st.ref_name, st.message),
+                        repo_idx,
+                        stash_ref,
+                        stash_hash,
+                        label,
                     });
                 }
             }
@@ -2235,9 +2271,7 @@ impl App {
             }
             KeyCode::Char('d') => match self.settings_tab {
                 SettingsTab::Repositories => {
-                    if self.settings_selected < self.repos.len() {
-                        self.confirm = Some(Confirm::DeleteRepo(self.settings_selected));
-                    }
+                    self.ask_delete_repo(self.settings_selected);
                 }
                 SettingsTab::Members => {
                     if self.settings_member_selected < self.members.len() {
@@ -2563,7 +2597,19 @@ impl App {
         } else {
             &self.job_tx
         };
+        let sync_row = match &job {
+            Job::Pull { index, .. } | Job::Fetch { index, .. } => Some(*index),
+            _ => None,
+        };
+        let stash_job = matches!(&job, Job::StashApply { .. } | Job::StashDrop { .. });
         if tx.send(job).is_err() {
+            // Nothing will report back, so nothing else would clear these.
+            if let Some(index) = sync_row {
+                self.busy.remove(&index);
+            }
+            if stash_job {
+                self.stash_running = None;
+            }
             if finder_job && let Some(finder) = self.repo_finder.as_mut() {
                 finder.loading = false;
             }
@@ -3964,66 +4010,11 @@ impl App {
         );
     }
 
-    fn bulk_pull(&mut self) {
-        let targets = self.filtered_home();
-        if targets.is_empty() {
-            return;
-        }
-        let count = targets.len();
-        let lang = self.prefs.language;
-        // Each pull refreshes its own row when it finishes, so no LoadHome is
-        // queued up front — that only produced results the pull invalidated.
-        let jobs: Vec<Job> = targets
-            .iter()
-            .filter_map(|&idx| {
-                self.repos.get(idx).map(|r| Job::Pull {
-                    index: idx,
-                    path: r.path.clone(),
-                    lang,
-                })
-            })
-            .collect();
-        for job in jobs {
-            self.send_job(job);
-        }
-        self.status = format!(
-            "{} ({count} repos)",
-            self.tt(
-                "Started bulk pull in background",
-                "一括 pull をバックグラウンドで開始しました"
-            )
-        );
-    }
-
     fn bulk_fetch(&mut self) {
         let targets = self.filtered_home();
-        if targets.is_empty() {
-            return;
+        if !targets.is_empty() {
+            self.start_sync(&targets, Activity::Fetch);
         }
-        let count = targets.len();
-        let lang = self.prefs.language;
-        // Each fetch refreshes its own row when it finishes, so no LoadHome is
-        // queued up front — that only produced results the fetch invalidated.
-        let jobs: Vec<Job> = targets
-            .iter()
-            .filter_map(|&idx| {
-                self.repos.get(idx).map(|r| Job::Fetch {
-                    index: idx,
-                    path: r.path.clone(),
-                    lang,
-                })
-            })
-            .collect();
-        for job in jobs {
-            self.send_job(job);
-        }
-        self.status = format!(
-            "{} ({count} repos)",
-            self.tt(
-                "Started bulk fetch in background",
-                "一括 fetch をバックグラウンドで開始しました"
-            )
-        );
     }
 
     fn cycle_contributor_time_span(&mut self) {
@@ -4169,14 +4160,14 @@ impl App {
 
     fn delete_repo(&mut self, i: usize) {
         if i < self.repos.len() && self.remove_registrations(&[i]) {
-            self.status = self.tt("Repository removed.", "リポジトリを削除しました。");
+            self.status = self.tt("Registration removed.", "登録を外しました。");
         }
     }
 
     /// Drop the registrations at `indices` (ascending) in one write. Nothing
     /// changes, and the reason is shown, when that write fails.
     fn remove_registrations(&mut self, indices: &[usize]) -> bool {
-        if indices.is_empty() {
+        if indices.is_empty() || self.refuse_removal_while_syncing() {
             return false;
         }
         let previous = (self.repos.clone(), self.ephemeral_repo);
@@ -4284,52 +4275,38 @@ impl App {
     }
 
     fn pull_repo(&mut self, idx: usize) {
-        let Some(repo) = self.repos.get(idx) else {
-            return;
-        };
-        let job = Job::Pull {
-            index: idx,
-            path: repo.path.clone(),
-            lang: self.prefs.language,
-        };
-        self.status = self.tt("Pulling...", "Pull しています...");
-        self.send_job(job);
+        self.start_sync(&[idx], Activity::Pull);
     }
 
     fn fetch_repo(&mut self, idx: usize) {
-        let Some(repo) = self.repos.get(idx) else {
-            return;
-        };
-        let job = Job::Fetch {
-            index: idx,
-            path: repo.path.clone(),
-            lang: self.prefs.language,
-        };
-        self.status = self.tt("Fetching...", "Fetch しています...");
-        self.send_job(job);
+        self.start_sync(&[idx], Activity::Fetch);
     }
 
-    fn apply_selected_stash(&mut self) {
-        let Some(idx) = self.repo_index else {
+    /// The selected stash as (repository, reference, hash, label).
+    fn selected_stash(&self) -> Option<(usize, String, String, String)> {
+        let stash = self
+            .repo_data
+            .as_ref()?
+            .stashes
+            .get(self.selected_item_index()?)?;
+        Some((
+            self.repo_index?,
+            stash.ref_name.clone(),
+            stash.hash.clone(),
+            format!("{}: {}", stash.ref_name, stash.message),
+        ))
+    }
+
+    fn apply_stash(&mut self, repo_idx: usize, stash_ref: String, stash_hash: String) {
+        let Some(path) = self.repos.get(repo_idx).map(|r| r.path.clone()) else {
             return;
         };
-        let Some(data) = self.repo_data.as_ref() else {
+        if !self.begin_stash_op(repo_idx) {
             return;
-        };
-        let stash = self.selected_item_index().and_then(|i| {
-            data.stashes
-                .get(i)
-                .map(|st| (st.ref_name.clone(), st.hash.clone()))
-        });
-        let Some((stash_ref, stash_hash)) = stash else {
-            return;
-        };
-        let Some(repo) = self.repos.get(idx) else {
-            return;
-        };
-        self.status = self.t("apply_stash");
+        }
+        self.post_status(self.tt("Applying the stash...", "stash を適用しています..."));
         self.send_job(Job::StashApply {
-            path: repo.path.clone(),
+            path,
             stash_ref,
             stash_hash,
             lang: self.prefs.language,
@@ -4337,11 +4314,15 @@ impl App {
     }
 
     fn drop_stash(&mut self, repo_idx: usize, stash_ref: String, stash_hash: String) {
-        let Some(repo) = self.repos.get(repo_idx) else {
+        let Some(path) = self.repos.get(repo_idx).map(|r| r.path.clone()) else {
             return;
         };
+        if !self.begin_stash_op(repo_idx) {
+            return;
+        }
+        self.post_status(self.tt("Dropping the stash...", "stash を削除しています..."));
         self.send_job(Job::StashDrop {
-            path: repo.path.clone(),
+            path,
             stash_ref,
             stash_hash,
             lang: self.prefs.language,
@@ -4481,10 +4462,18 @@ impl App {
                         // carrying the reason instead — and attribute the
                         // footer message, which otherwise showed a bare
                         // "No such file or directory" belonging to nothing.
-                        self.error = Some(match self.repos.get(index) {
-                            Some(repo) => format!("{}: {e}", repo.name),
-                            None => e.clone(),
-                        });
+                        // Not again while results are waiting to be read: the
+                        // reload after a bulk pull would bury its summary.
+                        let known = self
+                            .home_rows
+                            .get(&index)
+                            .is_some_and(|r| r.error.as_ref() == Some(&e));
+                        if !known || self.op_results.is_empty() {
+                            self.error = Some(match self.repos.get(index) {
+                                Some(repo) => format!("{}: {e}", repo.name),
+                                None => e.clone(),
+                            });
+                        }
                         self.home_rows.insert(
                             index,
                             HomeRow {
@@ -4663,12 +4652,7 @@ impl App {
                 // The result of an operation the user started, so it retires
                 // whatever error was standing in the footer — otherwise a
                 // single broken registration hides every pull's outcome.
-                if ok {
-                    self.post_status(text);
-                } else {
-                    self.status.clear();
-                    self.error = Some(text);
-                }
+                self.record_op(ok, text, repo_index);
                 // Reload after a failure too: a conflicting `stash apply` or
                 // `pull` fails having already changed the working tree, and
                 // the row would go on hiding the conflict.

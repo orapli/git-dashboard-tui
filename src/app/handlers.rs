@@ -33,6 +33,11 @@ impl App {
         {
             return;
         }
+        if self.op_details {
+            let scroll = self.op_scroll.get();
+            self.op_scroll.set(scroll.saturating_add_signed(delta * 3));
+            return;
+        }
         match self.screen {
             Screen::Workspace => self.move_workspace(delta.signum()),
             Screen::Home => {
@@ -191,6 +196,7 @@ impl App {
             || self.tool_menu.is_some()
             || self.copy_menu.is_some()
             || self.tool_editor.is_some()
+            || self.op_details
         {
             return;
         }

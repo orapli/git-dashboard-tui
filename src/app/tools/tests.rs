@@ -390,6 +390,8 @@ fn custom_commands_are_added_edited_and_deleted_from_the_editor() {
     assert_eq!(reloaded.custom_commands, app.custom_commands());
 
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    assert_eq!(app.custom_commands().len(), 1, "asks first");
+    app.handle_key(KeyEvent::from(KeyCode::Char('y')));
     assert!(app.custom_commands().is_empty());
     app.handle_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.tool_editor.is_none());

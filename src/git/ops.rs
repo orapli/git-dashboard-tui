@@ -1,5 +1,6 @@
 use super::exec::{
     GIT_NETWORK_TIMEOUT, check_safe_ref, git_command_for, run_git_cmd, run_with_timeout,
+    strip_control_sequences,
 };
 use super::types::StashEntry;
 use crate::config::Language;
@@ -17,24 +18,31 @@ pub fn pull_repository(repo_path: &Path, lang: Language) -> Result<String, Strin
         return Err(crate::i18n::t(lang, "git_no_upstream").to_string());
     }
 
-    let output = run_with_timeout(git_command_for(repo_path, &["pull"]), GIT_NETWORK_TIMEOUT)
-        .map_err(|e| format!("git pull: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if output.status.success() {
-        if stdout.trim().is_empty() {
-            Ok(crate::i18n::t(lang, "git_already_up_to_date").to_string())
-        } else {
-            Ok(stdout.trim().to_string())
-        }
+    let stdout = run_change(repo_path, &["pull"])?;
+    Ok(if stdout.is_empty() {
+        crate::i18n::t(lang, "git_already_up_to_date").to_string()
     } else {
-        Err(if stderr.trim().is_empty() {
-            stdout.trim().to_string()
-        } else {
-            stderr.trim().to_string()
-        })
+        stdout
+    })
+}
+
+/// Run a command that changes the repository. On failure the error holds both
+/// streams: git reports a merge conflict on stdout, while stderr holds only
+/// the fetch summary of a pull and nothing at all for a stash. The output can
+/// quote the remote, so it is made safe to display like any other.
+fn run_change(repo_path: &Path, args: &[&str]) -> Result<String, String> {
+    let output = run_with_timeout(git_command_for(repo_path, args), GIT_NETWORK_TIMEOUT)
+        .map_err(|e| format!("git {}: {e}", args[0]))?;
+    let clean = |bytes: &[u8]| {
+        strip_control_sequences(&String::from_utf8_lossy(bytes), false)
+            .trim()
+            .to_string()
+    };
+    let (stdout, stderr) = (clean(&output.stdout), clean(&output.stderr));
+    if output.status.success() {
+        Ok(stdout)
+    } else {
+        Err(format!("{stdout}\n{stderr}").trim().to_string())
     }
 }
 
@@ -45,21 +53,8 @@ pub fn fetch_repository(repo_path: &Path, lang: Language) -> Result<String, Stri
         return Err(crate::i18n::t(lang, "git_no_remote_fetch").to_string());
     }
 
-    let output = run_with_timeout(git_command_for(repo_path, &["fetch"]), GIT_NETWORK_TIMEOUT)
-        .map_err(|e| format!("git fetch: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if output.status.success() {
-        Ok(crate::i18n::t(lang, "git_fetch_success").to_string())
-    } else {
-        Err(if stderr.trim().is_empty() {
-            stdout.trim().to_string()
-        } else {
-            stderr.trim().to_string()
-        })
-    }
+    run_change(repo_path, &["fetch"])?;
+    Ok(crate::i18n::t(lang, "git_fetch_success").to_string())
 }
 
 // Helper to format file sizes
@@ -106,10 +101,10 @@ pub fn verify_stash(
 
 pub fn apply_stash(repo_path: &Path, ref_name: &str) -> Result<String, String> {
     check_safe_ref(ref_name)?;
-    run_git_cmd(repo_path, &["stash", "apply", ref_name])
+    run_change(repo_path, &["stash", "apply", ref_name])
 }
 
 pub fn drop_stash(repo_path: &Path, ref_name: &str) -> Result<String, String> {
     check_safe_ref(ref_name)?;
-    run_git_cmd(repo_path, &["stash", "drop", ref_name])
+    run_change(repo_path, &["stash", "drop", ref_name])
 }

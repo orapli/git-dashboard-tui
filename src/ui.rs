@@ -90,7 +90,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             })
             .collect();
         let rect = centered_rect(area, 40, 90, items.len() as u16 + 2);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         frame.render_widget(
             // Clear also resets the foreground to the terminal's default, which
             // is black on a light-themed terminal: set both colors.
@@ -116,7 +116,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         // commands, and a fixed box silently cut the last entries off.
         let lines = app.tool_menu_lines();
         let rect = centered_rect(area, 30, 90, lines.len() as u16 + 2);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         frame.render_widget(
             Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
                 .block(Block::bordered().title(app.tt("Open in tool", "ツールで開く")))
@@ -127,7 +127,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.tool_editor.is_some() {
         let lines = app.tool_editor_lines();
         let rect = centered_rect(area, 40, 100, lines.len() as u16 + 2);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         frame.render_widget(
             Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
                 .block(Block::bordered().title(app.tt("Custom commands", "追加コマンド")))
@@ -138,7 +138,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.nav_popup {
         let rect = navigation_popup_rect(area);
         app.nav_popup_rect.set(rect);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         let labels = [
             app.tt("Settings", "設定"),
             app.tt("Worktrees", "Worktree"),
@@ -170,10 +170,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
         let value = format!("{}█", app.input_buf());
         draw_prompt(frame, area, &app.prompt_title(), &value, pal);
     }
-    if let Some(paths) = app.confirming_forget() {
-        draw_forget_missing(frame, app, area, paths, pal);
-    } else if let Some(msg) = app.confirm_message() {
-        draw_prompt(frame, area, &msg, app.confirm_detail().unwrap_or(""), pal);
+    if app.op_details {
+        draw_op_details(frame, app, area, pal);
+    }
+    if let Some(view) = app.confirm_view() {
+        draw_confirm(frame, app, area, &view, pal);
     }
 }
 
@@ -204,7 +205,7 @@ fn draw_selection(frame: &mut Frame, app: &App, view: &SelectionView, area: Rect
             lines.push(Line::raw(part));
         }
     }
-    frame.render_widget(Clear, area);
+    clear_popup(frame, area);
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -483,20 +484,20 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         );
     }
     let (msg, color) = if let Some(e) = app.error.as_deref() {
-        (e, pal.red)
+        (app.footer_message(e), pal.red)
     } else if !app.status.is_empty() {
-        (app.status.as_str(), pal.yellow)
+        (app.footer_message(&app.status), pal.yellow)
     } else if app.is_filtering() {
-        (app.input_buf(), pal.accent)
+        (app.input_buf().to_string(), pal.accent)
     } else {
-        ("", pal.muted)
+        (String::new(), pal.muted)
     };
     // A status line reading "Fetching..." looks the same whether the fetch is
     // running or wedged. The spinner is the difference.
     let msg = if app.is_busy() && !msg.is_empty() {
         format!("{} {msg}", app.spinner())
     } else {
-        msg.to_string()
+        msg
     };
     // Terminals extend the last row's background into the window padding. In
     // the hint bar's color it jutted out past the bar on both sides, so this
@@ -3554,7 +3555,13 @@ fn help_global_section(app: &App) -> HelpSection {
         screens: &[],
         title: app.tt("Global", "全体"),
         rows: vec![
-            help_row("q / Ctrl+C", app.tt("quit", "終了")),
+            help_row(
+                "q / Ctrl+C",
+                app.tt(
+                    "quit; asks first while a pull, fetch or stash is running",
+                    "終了。pull・fetch・stash の実行中は確認します",
+                ),
+            ),
             help_row(
                 "v",
                 app.tt(
@@ -3581,6 +3588,13 @@ fn help_global_section(app: &App) -> HelpSection {
                 app.tt(
                     "toggle this help (returns here)",
                     "このヘルプの表示切替（元の画面に戻る）",
+                ),
+            ),
+            help_row(
+                "!",
+                app.tt(
+                    "full results of the last pull, fetch or stash",
+                    "直前の pull・fetch・stash の結果をすべて表示",
                 ),
             ),
             help_row(
@@ -3624,8 +3638,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "j k",
                     app.tt(
-                        "move    enter open    a/d add/delete",
-                        "移動    enter 開く    a/d 追加/削除",
+                        "move    enter open    a/d add/unregister",
+                        "移動    enter 開く    a/d 追加/登録を外す",
                     ),
                 ),
                 help_row(
@@ -3652,8 +3666,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "P / F",
                     app.tt(
-                        "bulk pull / bulk fetch all filtered repos",
-                        "絞り込み中の全リポジトリへ一括 pull / fetch",
+                        "bulk pull (asks first) / bulk fetch all filtered repos",
+                        "絞り込み中の全リポジトリへ一括 pull（確認あり） / fetch",
                     ),
                 ),
                 help_row(
@@ -3954,8 +3968,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "a / e / d",
                     app.tt(
-                        "add / edit aliases / delete member or repo",
-                        "追加 / 別名の編集 / メンバー・リポジトリの削除",
+                        "add / edit aliases / delete member, unregister repo",
+                        "追加 / 別名の編集 / メンバーの削除・リポジトリの登録解除",
                     ),
                 ),
                 help_row(
@@ -4316,6 +4330,25 @@ fn centered_rect(area: Rect, min_w: u16, max_w: u16, h: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// Empty the area a popup is about to cover. A double-width character that
+/// starts just left of it would still be drawn over the popup's border, so it
+/// goes too.
+fn clear_popup(frame: &mut Frame, rect: Rect) {
+    use unicode_width::UnicodeWidthStr;
+    frame.render_widget(Clear, rect);
+    let Some(left) = rect.x.checked_sub(1) else {
+        return;
+    };
+    let buf = frame.buffer_mut();
+    for y in rect.top()..rect.bottom() {
+        if let Some(cell) = buf.cell_mut((left, y))
+            && cell.symbol().width() > 1
+        {
+            cell.set_symbol(" ");
+        }
+    }
+}
+
 /// Break `text` into pieces at most `width` columns wide, anywhere.
 fn wrap_columns(text: &str, width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
@@ -4333,46 +4366,119 @@ fn wrap_columns(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// The confirmation for unregistering missing folders, listing which ones: as
-/// many as fit, and how many more there are.
-fn draw_forget_missing(
+/// A confirmation: the question, what the action does, what it acts on (as
+/// many as fit, and how many more there are) and the two keys that answer it.
+fn draw_confirm(
     frame: &mut Frame,
     app: &App,
     area: Rect,
-    paths: &[std::path::PathBuf],
+    view: &crate::app::ConfirmView,
     pal: Palette,
 ) {
-    let note = app.tt(
-        "Only the registrations are removed. No file is deleted.",
-        "登録だけを外します。ファイルは削除しません。",
+    let width = area.width.clamp(40, 80).min(area.width).saturating_sub(2) as usize;
+    let mut head: Vec<Line> = wrap_columns(&view.question, width)
+        .into_iter()
+        .map(|l| Line::styled(l, Style::default().add_modifier(Modifier::BOLD)))
+        .collect();
+    head.extend(
+        wrap_columns(&view.note, width)
+            .into_iter()
+            .map(|l| Line::styled(l, Style::default().fg(pal.subtext))),
     );
-    let rect = centered_rect(area, 40, 90, (paths.len() as u16).saturating_add(4));
-    let room = rect.height.saturating_sub(4).max(1) as usize;
-    let shown = if paths.len() > room {
-        room.saturating_sub(1)
-    } else {
-        paths.len()
-    };
-    let width = rect.width.saturating_sub(2) as usize;
-    let mut lines = vec![Line::raw(note), Line::raw("")];
-    lines.extend(paths[..shown].iter().map(|p| {
-        Line::styled(
-            truncate_middle(&p.display().to_string(), width),
-            Style::default().fg(pal.subtext),
-        )
-    }));
-    if shown < paths.len() {
-        let more = paths.len() - shown;
-        lines.push(Line::raw(
-            app.tt(&format!("… and {more} more"), &format!("… ほか {more} 件")),
-        ));
+    let wanted = head.len() + view.targets.len() + 5;
+    let rect = centered_rect(area, 40, 80, wanted.min(u16::MAX as usize) as u16);
+    let inner = rect.height.saturating_sub(2) as usize;
+
+    let accent = if view.danger { pal.red } else { pal.accent };
+    let key = Style::default().fg(accent).add_modifier(Modifier::BOLD);
+    let keys = Line::from(vec![
+        Span::styled("[y] ", key),
+        Span::raw(format!("{}   ", view.action)),
+        Span::styled("[n/Esc] ", key),
+        Span::raw(app.tt("Cancel", "やめる")),
+    ]);
+
+    let mut body = head;
+    if !view.targets.is_empty() {
+        body.push(Line::raw(""));
+        // The rest: a blank line and the keys.
+        let room = inner.saturating_sub(body.len() + 2).max(1);
+        let shown = if view.targets.len() > room {
+            room - 1
+        } else {
+            view.targets.len()
+        };
+        body.extend(
+            view.targets[..shown]
+                .iter()
+                .map(|t| Line::raw(truncate_middle(t, width))),
+        );
+        if shown < view.targets.len() {
+            let more = view.targets.len() - shown;
+            body.push(Line::raw(
+                app.tt(&format!("… and {more} more"), &format!("… ほか {more} 件")),
+            ));
+        }
     }
-    frame.render_widget(Clear, rect);
+    body.push(Line::raw(""));
+    // How to answer is the last thing to give up on a short terminal.
+    body.truncate(inner.saturating_sub(1));
+    body.push(keys);
+    clear_popup(frame, rect);
     frame.render_widget(
-        Paragraph::new(lines)
+        Paragraph::new(body)
             .block(
                 Block::bordered()
-                    .title(app.confirm_message().unwrap_or_default())
+                    .title(app.tt("Confirm", "確認"))
+                    .border_style(Style::default().fg(accent)),
+            )
+            .style(Style::default().bg(pal.surface).fg(pal.text)),
+        rect,
+    );
+}
+
+/// The `!` popup: every result in full, failures first.
+fn draw_op_details(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
+    let width = area.width.clamp(40, 100).min(area.width).saturating_sub(2) as usize;
+    let mut results: Vec<_> = app.op_results.iter().collect();
+    results.sort_by_key(|r| r.ok);
+    let mut lines = Vec::new();
+    for r in results {
+        let (mark, color) = if r.ok {
+            ("✓", pal.green)
+        } else {
+            ("✗", pal.red)
+        };
+        lines.push(Line::styled(
+            truncate_middle(&format!("{mark} {}", r.name), width),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ));
+        for line in r.text.lines() {
+            let line = crate::git::expand_tabs(line, crate::git::TAB_WIDTH);
+            lines.extend(
+                wrap_columns(&line, width.saturating_sub(2).max(1))
+                    .into_iter()
+                    .map(|l| Line::raw(format!("  {l}"))),
+            );
+        }
+    }
+    let rect = centered_rect(
+        area,
+        40,
+        100,
+        (lines.len() + 2).min(u16::MAX as usize) as u16,
+    );
+    let max = lines
+        .len()
+        .saturating_sub(rect.height.saturating_sub(2) as usize);
+    let scroll = app.op_scroll.get().min(max);
+    app.op_scroll.set(scroll);
+    clear_popup(frame, rect);
+    frame.render_widget(
+        Paragraph::new(lines.into_iter().skip(scroll).collect::<Vec<_>>())
+            .block(
+                Block::bordered()
+                    .title(app.tt("Last results — Esc: close", "直前の実行結果 — Esc: 閉じる"))
                     .border_style(Style::default().fg(pal.accent)),
             )
             .style(Style::default().bg(pal.surface).fg(pal.text)),
@@ -4382,7 +4488,7 @@ fn draw_forget_missing(
 
 fn draw_prompt(frame: &mut Frame, area: Rect, title: &str, value: &str, pal: Palette) {
     let rect = centered_rect(area, 20, 80, 5);
-    frame.render_widget(Clear, rect);
+    clear_popup(frame, rect);
     // Wrapped, and scrolled to the end: a long path used to run out of the box
     // with the cursor, so its last characters were typed blind.
     let width = rect.width.saturating_sub(2).max(1) as usize;
@@ -4638,7 +4744,7 @@ pub(crate) mod tests {
 
     /// Render and flatten the frame to plain text, for asserting specific
     /// content survived column truncation.
-    pub(super) fn render_to_text(app: &App, width: u16, height: u16) -> String {
+    pub(crate) fn render_to_text(app: &App, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|f| draw(f, app)).unwrap();
         terminal
@@ -4771,6 +4877,21 @@ pub(crate) mod tests {
         assert_eq!(truncate("", 3), "   ");
         assert_eq!(truncate("abcdef", 3), "ab…");
         assert_eq!(truncate("anything", 0), "");
+    }
+
+    #[test]
+    fn a_popup_border_is_not_covered_by_a_wide_character() {
+        let mut terminal = Terminal::new(TestBackend::new(12, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(Paragraph::new("ああああああ"), frame.area());
+                clear_popup(frame, Rect::new(3, 0, 5, 1));
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[(0, 0)].symbol(), "あ");
+        assert_eq!(buf[(2, 0)].symbol(), " ");
+        assert_eq!(buf[(3, 0)].symbol(), " ");
     }
 
     #[test]

@@ -7,7 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No changes yet.
+### Added
+
+- **`!` shows the full results of the last pull, fetch or stash operation**, failures first.
+- Pasting works in every text field. Without an open field a paste is ignored; its letters
+  used to run as commands.
+
+### Changed
+
+- **Bulk pull (`P`) and stash apply (`a`) ask first**, as do deleting a custom command and
+  quitting while a pull, fetch or stash operation is running.
+- Confirmations say what the action does, what it leaves alone and what it acts on. Removing a
+  repository is now called unregistering, because no file is deleted.
+- A bulk pull or fetch reports how many succeeded and which failed, instead of only the last
+  result.
+- `Ctrl+C` closes an open dialog or menu. The footer lists the keys of the open dialog.
+
+### Fixed
+
+- `Ctrl` or `Alt` with a letter no longer runs the command of that letter. `Ctrl+Y` used to
+  answer yes to a confirmation.
+- A conflict from pull or stash apply is reported as a conflict. The footer showed the fetch
+  summary, or nothing.
+- The same repository can no longer be pulled twice at once, and repositories cannot be
+  unregistered during a pull or fetch, which credited the result to another repository.
+- On Contributors the footer named `t` as the shell key; it is `T`.
+- Double-width characters no longer cover the left border of a popup.
 
 ## [0.7.0] - 2026-12-26
 

@@ -557,9 +557,7 @@ impl App {
             }
             KeyCode::Char('d') => {
                 if selected < len {
-                    self.prefs.custom_commands.remove(selected);
-                    self.set_tool_edit_selection(selected.min(len.saturating_sub(2)));
-                    self.persist_prefs();
+                    self.confirm = Some(Confirm::DeleteCommand(selected));
                 }
             }
             KeyCode::Char('w') => {
@@ -570,6 +568,15 @@ impl App {
                 self.persist_prefs();
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn delete_custom_command(&mut self, index: usize) {
+        let len = self.prefs.custom_commands.len();
+        if index < len {
+            self.prefs.custom_commands.remove(index);
+            self.set_tool_edit_selection(index.min(len.saturating_sub(2)));
+            self.persist_prefs();
         }
     }
 

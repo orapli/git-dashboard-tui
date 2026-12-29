@@ -319,6 +319,18 @@ pub enum Confirm {
     /// Registrations whose folder no longer exists.
     ForgetMissing(Vec<PathBuf>),
     DeleteMember(usize),
+    /// Index into `prefs.custom_commands`.
+    DeleteCommand(usize),
+    /// Rows to pull.
+    BulkPull(Vec<usize>),
+    /// Quit although Git operations are still running.
+    Quit,
+    ApplyStash {
+        repo_idx: usize,
+        stash_ref: String,
+        stash_hash: String,
+        label: String,
+    },
     DropStash {
         repo_idx: usize,
         stash_ref: String,

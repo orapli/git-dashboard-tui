@@ -11,7 +11,10 @@ pub mod i18n;
 pub mod syntax;
 pub mod ui;
 
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
+use crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyEventKind,
+};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{cursor, execute};
 use std::io::{self, Write};
@@ -88,6 +91,8 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
 fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
     terminal::enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    // On its own: legacy Windows consoles report it as unsupported.
+    let _ = execute!(io::stdout(), EnableBracketedPaste);
     ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))
 }
 
@@ -95,6 +100,7 @@ fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
 /// the alternate screen.
 fn restore_terminal() {
     let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
 }
 
@@ -194,6 +200,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     app.handle_key(key);
                 }
+                Event::Paste(text) => app.handle_paste(&text),
                 // Reports already queued when `v` released the mouse must not
                 // move the selection underneath the frozen frame.
                 Event::Mouse(mouse) if !app.text_selection_mode => {
@@ -237,6 +244,7 @@ fn leave_tui() {
     let _ = terminal::disable_raw_mode();
     let mut out = io::stdout();
     let _ = execute!(out, LeaveAlternateScreen, DisableMouseCapture, cursor::Show);
+    let _ = execute!(out, DisableBracketedPaste);
     let _ = out.flush();
 }
 

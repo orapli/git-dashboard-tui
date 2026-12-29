@@ -442,7 +442,8 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
             lang,
         } => op_done(
             git::verify_stash(&path, &stash_ref, &stash_hash, lang)
-                .and_then(|()| git::apply_stash(&path, &stash_ref)),
+                .and_then(|()| git::apply_stash(&path, &stash_ref))
+                .map(|_| crate::i18n::t(lang, "toast_stash_applied")),
             None,
         ),
         Job::StashDrop {
@@ -452,7 +453,8 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
             lang,
         } => op_done(
             git::verify_stash(&path, &stash_ref, &stash_hash, lang)
-                .and_then(|()| git::drop_stash(&path, &stash_ref)),
+                .and_then(|()| git::drop_stash(&path, &stash_ref))
+                .map(|_| crate::i18n::t(lang, "toast_stash_dropped")),
             None,
         ),
         Job::LoadBranchLog { path, branch } => {
