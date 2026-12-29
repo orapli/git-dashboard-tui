@@ -199,6 +199,11 @@ pub struct App {
     pub op_results: Vec<OpResult>,
     /// The `!` popup listing them in full.
     pub op_details: bool,
+    /// The confirmation's action button is focused rather than Cancel. False
+    /// whenever no confirmation is open, so each one starts on Cancel.
+    pub confirm_focus_action: bool,
+    /// The Cancel and action buttons as drawn, for the mouse.
+    pub confirm_buttons: std::cell::Cell<[ratatui::layout::Rect; 2]>,
     pub op_scroll: std::cell::Cell<usize>,
     /// Repository name of the stash operation that has not reported back.
     stash_running: Option<String>,
@@ -373,6 +378,8 @@ impl App {
             confirm: None,
             op_results: Vec::new(),
             op_details: false,
+            confirm_focus_action: false,
+            confirm_buttons: Default::default(),
             op_scroll: std::cell::Cell::new(0),
             stash_running: None,
             help_return: None,
@@ -820,7 +827,11 @@ impl App {
         // A popup takes every key, so the hints of the screen behind it would
         // name keys that do nothing.
         if let Some(view) = self.confirm_view() {
-            return vec![("y".into(), view.action), pair("n/Esc", "cancel", "やめる")];
+            return vec![
+                pair("←/→ enter", "choose", "選んで決定"),
+                ("y".into(), view.action),
+                pair("n/esc", "cancel", "やめる"),
+            ];
         }
         if self.is_adding_repo() {
             return vec![
@@ -893,58 +904,42 @@ impl App {
                 pair("esc", "clear", "解除"),
             ];
         }
+        // Only what a first visit to the screen needs, so that it fits one row
+        // at 80 columns. The help opens on this screen's complete list.
+        let back = pair("esc", "back", "戻る");
+        let more = pair("?", "keys", "全キー");
         match self.screen {
             Screen::Workspace => vec![
-                pair("j/k", "move", "移動"),
+                pair("enter", "open in tool", "ツールで開く"),
                 pair("/", "search", "検索"),
-                pair("*", "favorite", "お気に入り"),
-                pair("f", "favorites only", "お気に入りのみ"),
                 pair("m", "note", "メモ"),
-                pair("[/]", "errors", "取得失敗"),
-                pair("Enter/O", "open tools", "ツールで開く"),
-                pair("y/Y", "copy/menu", "コピー/メニュー"),
-                pair("t", "shell", "シェル"),
-                pair("r", "reload", "再読込"),
-                pair("Esc", "Home", "Home"),
+                pair("*", "favorite", "お気に入り"),
+                back,
+                more,
             ],
             Screen::Home => {
                 let mut h = vec![
-                    pair("j/k", "move", "移動"),
                     pair("enter", "open", "開く"),
-                    pair("[/]", "group", "グループ"),
                     pair("/", "filter", "絞込"),
-                    pair("t", "shell", "シェル"),
-                    pair("O", "open tools", "ツールで開く"),
-                    pair("y/Y", "copy/menu", "コピー/メニュー"),
-                    pair("P/F", "pull/fetch all", "一括P/F"),
-                    pair("M", "members", "横断メンバー"),
-                    pair("S", "search commits", "コミット検索"),
-                    pair("n", "attention", "要対応"),
-                    pair("C", "CI run", "CI実行"),
-                    pair("W", "worktrees", "横断Worktree"),
-                    pair("o", "sort", "並替"),
+                    pair("n", "alerts", "要対応"),
+                    pair("p", "pull", "pull"),
+                    pair("O", "tools", "ツール"),
                     pair("s", "settings", "設定"),
-                    pair("?", "help", "ヘルプ"),
                     pair("q", "quit", "終了"),
+                    more,
                 ];
                 if self.has_missing_rows() {
-                    let after_attention = h.iter().position(|p| p.0 == "n").map_or(0, |i| i + 1);
-                    h.insert(
-                        after_attention,
-                        pair("D", "drop missing", "不在の登録を整理"),
-                    );
+                    h[3] = pair("D", "clean up", "不在を整理");
                 }
                 h
             }
             Screen::Repo => {
-                let mut h = vec![pair("1-7", "tabs", "タブ"), pair("j/k", "move", "移動")];
+                let mut h = vec![pair("1-7", "tabs", "タブ")];
                 h.extend(match self.repo_tab {
-                    RepoTab::Status => vec![pair("enter", "diff", "diff")],
+                    RepoTab::Status => vec![pair("enter", "diff", "差分")],
                     RepoTab::Commits => vec![
-                        pair("space", "mark", "選択"),
-                        pair("enter", "diff", "diff"),
-                        pair("i", "builtin", "内蔵"),
-                        pair("PgUp/Dn", "preview", "詳細スクロール"),
+                        pair("enter", "diff", "差分"),
+                        pair("space", "mark to compare", "比較に選択"),
                     ],
                     RepoTab::Branches => vec![pair("enter", "log", "ログ")],
                     RepoTab::Tags => vec![
@@ -952,158 +947,100 @@ impl App {
                         pair("enter", "compare", "比較"),
                     ],
                     RepoTab::Stash => vec![
-                        pair("enter", "diff", "diff"),
-                        pair("a/d", "apply/drop", "適用/削除"),
+                        pair("enter", "diff", "差分"),
+                        pair("a", "apply", "適用"),
+                        pair("d", "drop", "削除"),
                     ],
                     RepoTab::Contributors => vec![
-                        pair("space/t", "active", "在籍切替"),
-                        pair("w/W", "period/custom", "期間切替/指定"),
-                        pair("m", "filter active", "在籍のみ"),
+                        pair("space", "active", "在籍切替"),
+                        pair("w", "period", "期間"),
                     ],
-                    RepoTab::Worktrees => vec![pair("enter/t", "shell", "シェル起動")],
+                    RepoTab::Worktrees => vec![pair("enter", "shell", "シェル")],
                 });
-                h.push(pair("y/Y", "copy/menu", "コピー/メニュー"));
-                h.push(pair("v", "select text", "文字選択"));
-                h.push(pair("p/f", "pull/fetch", "pull/fetch"));
-                // `t` means something else on these two tabs.
-                match self.repo_tab {
-                    RepoTab::Contributors => h.push(pair("T", "shell", "シェル")),
-                    RepoTab::Worktrees => {}
-                    _ => h.push(pair("t", "shell", "シェル")),
-                }
-                h.push(pair("r", "reload", "再読込"));
-                h.push(pair("/", "filter", "絞込"));
-                h.push(pair("?", "help", "ヘルプ"));
-                h.push(pair("esc", "back", "戻る"));
-                h.push(pair("q", "quit", "終了"));
+                h.extend([pair("/", "filter", "絞込"), back, more]);
                 h
             }
             Screen::Diff => {
                 let hunk = self
                     .diff
                     .as_ref()
-                    .map(|d| {
-                        if d.hunks.is_empty() {
-                            "0/0".to_string()
-                        } else {
-                            format!("{}/{}", d.hunk_idx + 1, d.hunks.len())
-                        }
-                    })
-                    .unwrap_or_else(|| "0/0".into());
+                    .filter(|d| !d.hunks.is_empty())
+                    .map_or("0/0".into(), |d| {
+                        format!("{}/{}", d.hunk_idx + 1, d.hunks.len())
+                    });
                 vec![
-                    (format!("hunk {hunk}"), String::new()),
-                    pair("n/p", "hunk", "hunk"),
-                    pair("tab", "pane", "ペイン"),
+                    ("n/p".into(), format!("hunk {hunk}")),
                     pair("[/]", "file", "ファイル"),
+                    pair("tab", "pane", "ペイン"),
                     pair("w", "ignore ws", "空白無視"),
-                    pair("f", "full file", "全文表示"),
-                    pair("b", "blame", "blame"),
-                    pair("t", "shell", "シェル"),
-                    pair("O", "open tools", "ツールで開く"),
-                    pair("y/Y", "copy/menu", "コピー/メニュー"),
-                    pair("v", "select text", "文字選択"),
-                    pair("?", "help", "ヘルプ"),
-                    pair("esc", "back", "戻る"),
-                    pair("q", "quit", "終了"),
+                    back,
+                    more,
                 ]
             }
             Screen::Settings => {
                 let mut h = vec![
-                    pair("tab/1/2", "tab", "タブ切替"),
-                    pair("j/k", "move", "移動"),
+                    pair("tab", "switch tab", "タブ切替"),
+                    pair("a", "add", "追加"),
                 ];
-                if self.settings_tab == SettingsTab::Repositories {
-                    h.push(pair("a/A", "add/bulk", "追加/一括"));
-                    h.push(pair("g", "group", "グループ"));
-                    h.push(pair("d", "unregister", "登録を外す"));
+                h.extend(if self.settings_tab == SettingsTab::Repositories {
+                    [
+                        pair("e", "rename", "名前"),
+                        pair("g", "group", "グループ"),
+                        pair("d", "unregister", "登録を外す"),
+                    ]
                 } else {
-                    h.push(pair("space/t", "active", "在籍切替"));
-                    h.push(pair("a/e/d", "add/edit/del", "追加/編集/削除"));
-                }
-                h.push(pair("l", "lang", "言語"));
-                h.push(pair("x", "custom commands", "追加コマンド"));
-                h.push(pair("i", "auto-refresh", "自動更新"));
-                h.push(pair("T", "theme", "テーマ"));
-                h.push(pair("?", "help", "ヘルプ"));
-                h.push(pair("esc", "back", "戻る"));
-                h.push(pair("q", "quit", "終了"));
+                    [
+                        pair("e", "aliases", "別名"),
+                        pair("space", "active", "在籍切替"),
+                        pair("d", "delete", "削除"),
+                    ]
+                });
+                h.extend([back, more]);
                 h
             }
             Screen::GlobalMembers => vec![
-                pair("j/k", "move", "移動"),
-                if self.global_matrix {
-                    pair("h/l", "column", "列移動")
-                } else {
-                    pair("tab/h/l", "pane", "左右切替")
-                },
                 if self.global_matrix {
                     pair("x", "list", "一覧に戻る")
                 } else {
                     pair("x", "table", "人×リポジトリ表")
                 },
-                pair("w/W", "period/custom", "期間切替/指定"),
+                pair("w", "period", "期間"),
                 pair("/", "filter", "絞込"),
                 pair("enter", "open repo", "開く"),
-                pair("space/t", "active", "在籍切替"),
-                pair("m", "filter active", "在籍のみ"),
-                pair("T", "shell", "シェル"),
-                pair("Y", "copy menu", "コピーメニュー"),
-                pair("?", "help", "ヘルプ"),
-                pair("esc", "back", "戻る"),
-                pair("q", "quit", "終了"),
+                back,
+                more,
             ],
             Screen::RepoFinder => {
-                let n_selected = self
-                    .repo_finder
-                    .as_ref()
-                    .map(|f| {
-                        f.repos
-                            .iter()
-                            .filter(|r| r.is_selected && !r.is_already_added)
-                            .count()
-                    })
-                    .unwrap_or(0);
+                let n_selected = self.repo_finder.as_ref().map_or(0, |f| {
+                    f.repos
+                        .iter()
+                        .filter(|r| r.is_selected && !r.is_already_added)
+                        .count()
+                });
                 vec![
-                    pair("j/k", "move", "移動"),
                     pair("space", "select", "選択"),
-                    pair("a", "select all", "全選択"),
+                    pair("a", "all", "全選択"),
                     pair(
                         "enter",
                         &format!("import ({n_selected})"),
                         &format!("登録 ({n_selected})"),
                     ),
                     pair("/", "filter", "絞込"),
-                    pair("r", "change path", "フォルダ変更"),
-                    pair("?", "help", "ヘルプ"),
-                    pair("esc", "cancel", "戻る"),
+                    pair("esc", "cancel", "やめる"),
+                    more,
                 ]
             }
             Screen::CommitSearch => vec![
-                pair("j/k", "move", "移動"),
-                pair("/", "new search", "再検索"),
-                // Named in the footer too: the filter legend only shows on
-                // an empty result, and the prefixes are undiscoverable
-                // otherwise.
-                pair(
-                    "filters",
-                    "author: path: since: until:",
-                    "author: path: since: until:",
-                ),
                 pair("enter", "open commit", "コミットを開く"),
-                pair("Y", "copy menu", "コピーメニュー"),
-                pair("?", "help", "ヘルプ"),
-                pair("esc", "back", "戻る"),
-                pair("q", "quit", "終了"),
+                pair("/", "new search", "再検索"),
+                back,
+                more,
             ],
-            Screen::Help => vec![pair("esc/q/?", "back", "戻る")],
-            Screen::Log => vec![
+            Screen::Help => vec![
                 pair("j/k", "scroll", "スクロール"),
-                pair("/", "find", "検索"),
-                pair("Y", "copy menu", "コピーメニュー"),
-                pair("?", "help", "ヘルプ"),
                 pair("esc", "back", "戻る"),
-                pair("q", "quit", "終了"),
             ],
+            Screen::Log => vec![pair("/", "find", "検索"), back, more],
         }
     }
 
@@ -1599,7 +1536,14 @@ impl App {
 
     fn handle_confirm(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') => {
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.confirm_focus_action = !self.confirm_focus_action;
+            }
+            KeyCode::Left => self.confirm_focus_action = false,
+            KeyCode::Right => self.confirm_focus_action = true,
+            KeyCode::Enter if !self.confirm_focus_action => self.confirm = None,
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                self.confirm_focus_action = false;
                 let c = self.confirm.take();
                 match c {
                     Some(Confirm::DeleteRepo(i)) => self.delete_repo(i),
@@ -1624,6 +1568,7 @@ impl App {
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                self.confirm_focus_action = false;
                 self.confirm = None;
             }
             _ => {}

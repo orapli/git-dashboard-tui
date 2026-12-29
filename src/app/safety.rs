@@ -24,6 +24,8 @@ pub struct ConfirmView {
     pub question: String,
     /// What the action does, and what it leaves alone.
     pub note: String,
+    /// Whether and how it can be undone.
+    pub undo: String,
     /// The things it would act on.
     pub targets: Vec<String>,
     /// Label of the `y` key: the action itself rather than "yes".
@@ -281,6 +283,7 @@ impl App {
         let running = self.running_ops();
         if running == 0 && matches!(self.confirm, Some(Confirm::Quit)) {
             self.confirm = None;
+            self.confirm_focus_action = false;
         }
         let done = self.op_results.len();
         let failed: Vec<&str> = self
@@ -377,6 +380,10 @@ impl App {
                         &format!("{name} の登録を外しますか？"),
                     ),
                     note: files_kept,
+                    undo: self.tt(
+                        "To undo, add the folder again; its name and group are set anew.",
+                        "同じフォルダを追加すれば戻せます（表示名とグループは再設定）。",
+                    ),
                     targets: repo
                         .map(|r| r.path.display().to_string())
                         .into_iter()
@@ -391,6 +398,10 @@ impl App {
                     &format!("存在しない {} 件の登録を外しますか？", paths.len()),
                 ),
                 note: files_kept,
+                undo: self.tt(
+                    "To undo, add the folders again once they exist.",
+                    "フォルダが復活したら、追加し直せば戻せます。",
+                ),
                 targets: paths.iter().map(|p| p.display().to_string()).collect(),
                 action: unregister,
                 danger: false,
@@ -404,9 +415,10 @@ impl App {
                         &format!("メンバー {name} を削除しますか？"),
                     ),
                     note: self.tt(
-                        "The aliases below are lost. Commits are not affected.",
-                        "下の別名の設定も消えます。コミットには影響しません。",
+                        "The aliases above are lost. Commits are not affected.",
+                        "上の別名の設定も消えます。コミットには影響しません。",
                     ),
+                    undo: self.tt("This cannot be undone.", "元に戻せません。"),
                     targets: member.map(|m| m.aliases.clone()).unwrap_or_default(),
                     action: self.tt("Delete", "削除する"),
                     danger: true,
@@ -421,6 +433,7 @@ impl App {
                         &format!("コマンド {label} を削除しますか？"),
                     ),
                     note: self.tt("It disappears from the O menu.", "O メニューから消えます。"),
+                    undo: self.tt("This cannot be undone.", "元に戻せません。"),
                     targets: command.map(|c| c.command.clone()).into_iter().collect(),
                     action: self.tt("Delete", "削除する"),
                     danger: true,
@@ -432,6 +445,10 @@ impl App {
                     "Changes files in the working tree. The stash itself is kept.",
                     "作業ツリーのファイルが変わります。stash は残ります。",
                 ),
+                undo: self.tt(
+                    "To undo, revert the changed files with Git.",
+                    "戻すには、変わったファイルを Git で元に戻します。",
+                ),
                 targets: vec![label.clone()],
                 action: self.tt("Apply", "適用する"),
                 danger: false,
@@ -439,8 +456,12 @@ impl App {
             Confirm::DropStash { label, .. } => ConfirmView {
                 question: self.tt("Drop this stash?", "この stash を削除しますか？"),
                 note: self.tt(
-                    "The stashed changes are lost. This cannot be undone here.",
-                    "退避した変更が失われます。この画面からは元に戻せません。",
+                    "The changes saved in it are lost.",
+                    "退避してある変更が失われます。",
+                ),
+                undo: self.tt(
+                    "This cannot be undone from here.",
+                    "この画面からは元に戻せません。",
                 ),
                 targets: vec![label.clone()],
                 action: self.tt("Drop", "削除する"),
@@ -455,8 +476,12 @@ impl App {
                     "Updates files, and may merge or rebase as Git is configured.",
                     "ファイルを更新します。Git の設定により merge / rebase されます。",
                 ),
+                undo: self.tt(
+                    "There is no bulk undo; each repository is reverted with Git.",
+                    "まとめて戻す機能はありません。戻すには個別に Git で操作します。",
+                ),
                 targets: rows.iter().map(|&i| self.pull_target_label(i)).collect(),
-                action: "pull".into(),
+                action: self.tt("Pull", "pull する"),
                 danger: false,
             },
             Confirm::Quit => {
@@ -478,6 +503,10 @@ impl App {
                     note: self.tt(
                         "Waiting ones will not run, and a running one may stop halfway.",
                         "未実行の分は行われず、実行中の処理は途中で止まることがあります。",
+                    ),
+                    undo: self.tt(
+                        "To be safe, cancel and wait for them to finish.",
+                        "安全に終えるには、やめて完了を待ってください。",
                     ),
                     targets,
                     action: self.tt("Quit", "終了する"),

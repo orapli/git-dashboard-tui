@@ -249,12 +249,53 @@ fn the_dialog_always_shows_how_to_answer() {
         app.confirm = Some(Confirm::BulkPull((0..40).collect()));
         for (w, h) in [(100, 30), (80, 24), (40, 10), (30, 6)] {
             let text = crate::ui::tests::render_to_text(&app, w, h);
-            assert!(text.contains("[y] pull"), "{w}x{h}\n{text}");
+            assert!(
+                text.contains("(n)") && text.contains("(y)"),
+                "{w}x{h}\n{text}"
+            );
         }
         for (w, h) in [(1, 1), (10, 3), (15, 4)] {
             crate::ui::tests::render_to_text(&app, w, h);
         }
         let keys: Vec<_> = app.footer_hints().into_iter().map(|h| h.0).collect();
-        assert_eq!(keys, ["y", "n/Esc"]);
+        assert_eq!(keys, ["←/→ enter", "y", "n/esc"]);
     }
+}
+
+#[test]
+fn enter_cancels_until_the_action_is_chosen() {
+    let mut app = app(2);
+    let enter = KeyEvent::from(KeyCode::Enter);
+    press(&mut app, 'P');
+    app.handle_key(enter);
+    assert!(app.confirm.is_none() && app.busy.is_empty());
+
+    press(&mut app, 'P');
+    app.handle_key(KeyEvent::from(KeyCode::Right));
+    press(&mut app, 'n');
+    // The next question starts on Cancel again.
+    press(&mut app, 'P');
+    app.handle_key(enter);
+    assert!(app.busy.is_empty());
+
+    press(&mut app, 'P');
+    app.handle_key(KeyEvent::from(KeyCode::Tab));
+    app.handle_key(enter);
+    assert_eq!(app.running_ops(), 2);
+}
+
+#[test]
+fn the_buttons_can_be_clicked_and_nothing_else_answers() {
+    let mut app = app(2);
+    press(&mut app, 'P');
+    crate::ui::tests::render_to_text(&app, 100, 24);
+    let [cancel, action] = app.confirm_buttons.get();
+    app.handle_mouse_click(cancel.x, cancel.y - 1);
+    assert!(app.confirm.is_some());
+    app.handle_mouse_click(cancel.x, cancel.y);
+    assert!(app.confirm.is_none() && app.busy.is_empty());
+
+    press(&mut app, 'P');
+    app.handle_mouse_click(action.x, action.y);
+    assert_eq!(app.running_ops(), 2);
 }

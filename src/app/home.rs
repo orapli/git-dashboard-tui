@@ -162,12 +162,6 @@ impl App {
                 self.tt("Local read (working tree)", "ローカル読取（作業ツリー）"),
                 self.tt("Remote fetched (↑↓)", "リモート取得（↑↓）")
             ),
-            format!(
-                "Enter: {}  t: {}  C: CI  r: {}  F: git fetch",
-                self.tt("details / diff", "詳細・差分"),
-                self.tt("shell", "シェル"),
-                self.tt("reload local", "ローカル再読込")
-            ),
         ];
         if let Some(info) = &row.github {
             let state = |s| {

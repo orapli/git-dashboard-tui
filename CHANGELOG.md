@@ -17,8 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Bulk pull (`P`) and stash apply (`a`) ask first**, as do deleting a custom command and
   quitting while a pull, fetch or stash operation is running.
-- Confirmations say what the action does, what it leaves alone and what it acts on. Removing a
-  repository is now called unregistering, because no file is deleted.
+- **The key bar at the bottom shows only the main keys of the screen, on one row.** `?` opens the
+  complete list. The same keys are no longer repeated in list titles and in Home's
+  selected-repository panel.
+- **Confirmations are laid out as question, targets, effect and whether it can be undone**, with
+  Cancel and action buttons. Cancel is selected first; use `←`/`→` and `Enter`, `y`/`n`, or a
+  click. Removing a repository is now called unregistering, because no file is deleted.
 - A bulk pull or fetch reports how many succeeded and which failed, instead of only the last
   result.
 - `Ctrl+C` closes an open dialog or menu. The footer lists the keys of the open dialog.

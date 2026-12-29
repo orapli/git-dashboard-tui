@@ -1,7 +1,7 @@
 use super::App;
 use super::helpers::{move_index, sync_hunk_from_scroll};
 use super::types::*;
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 
 impl App {
     pub fn handle_mouse(&mut self, mouse: MouseEvent) {
@@ -189,6 +189,19 @@ impl App {
     }
 
     pub fn handle_mouse_click(&mut self, col: u16, row: u16) {
+        if self.confirm.is_some() {
+            let [cancel, action] = self.confirm_buttons.get();
+            let at = ratatui::layout::Position::new(col, row);
+            let answer = if cancel.contains(at) {
+                'n'
+            } else if action.contains(at) {
+                'y'
+            } else {
+                return;
+            };
+            self.handle_key(KeyEvent::from(KeyCode::Char(answer)));
+            return;
+        }
         // A popup covers the screen it was opened over: a click that "lands"
         // on a row underneath it is one the user cannot see.
         if self.confirm.is_some()
