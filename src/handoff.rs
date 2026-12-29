@@ -331,6 +331,8 @@ pub struct ToolEditor {
     pub stage: EditStage,
     /// Text being typed in `Label`/`Command`.
     pub buf: String,
+    /// Cursor in `buf`, in characters from its end.
+    pub cursor: usize,
     /// Entry being replaced; `None` while a new one is being appended.
     pub target: Option<usize>,
     /// Label captured in the first step, kept while the command is typed.

@@ -100,6 +100,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             pal,
             items,
             menu.selected,
+            0,
             app.tt(
                 "Copy — 1-9 or Enter, Esc: close",
                 "コピー — 1-9 か Enter、Esc: 閉じる",
@@ -164,8 +165,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         );
     }
     if app.is_adding_repo() {
-        let value = format!("{}█", app.input_buf());
-        draw_prompt(frame, area, &app.prompt_title(), &value, pal);
+        draw_prompt(frame, area, &app.prompt_title(), &app.input_display(), pal);
     }
     if app.op_details {
         draw_op_details(frame, app, area, pal);
@@ -481,10 +481,10 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
     }
     let (msg, color) = if let Some(e) = app.error.as_deref() {
         (app.footer_message(e), pal.red)
+    } else if app.is_filtering() || app.is_workspace_querying() {
+        (format!("/ {}", app.input_display()), pal.accent)
     } else if !app.status.is_empty() {
         (app.footer_message(&app.status), pal.yellow)
-    } else if app.is_filtering() {
-        (app.input_buf().to_string(), pal.accent)
     } else {
         (String::new(), pal.muted)
     };
@@ -636,11 +636,18 @@ fn draw_workspace(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             .add_modifier(Modifier::BOLD),
     )
     .highlight_symbol(HIGHLIGHT_SYMBOL);
-    let mut selection = TableState::default().with_selected(if indices.is_empty() {
-        None
-    } else {
-        Some(app.workspace.selected)
-    });
+    let mut selection = TableState::default()
+        .with_offset(keep_offset(
+            app.workspace_viewport.get().offset,
+            indices.len(),
+            parts[1].height,
+            3,
+        ))
+        .with_selected(if indices.is_empty() {
+            None
+        } else {
+            Some(app.workspace.selected)
+        });
     frame.render_stateful_widget(table, parts[1], &mut selection);
     app.workspace_viewport.set(ListViewport {
         y: parts[1].y.saturating_add(2),
@@ -1204,7 +1211,12 @@ fn draw_home(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .highlight_symbol(HIGHLIGHT_SYMBOL)
         .column_spacing(1);
 
-    let mut state = TableState::default().with_offset(app.home_offset.get());
+    let mut state = TableState::default().with_offset(keep_offset(
+        app.home_offset.get(),
+        indices.len(),
+        area.height,
+        3,
+    ));
     if !indices.is_empty() {
         state.select(Some(app.home_selected.min(indices.len() - 1)));
     }
@@ -1878,7 +1890,7 @@ fn draw_commits(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         })
         .collect();
     let query_display = if app.is_commit_filtering() {
-        format!("{}█", query)
+        app.input_display()
     } else if query.is_empty() {
         app.tt("(press / to find)", "(/ で検索)")
     } else {
@@ -1941,6 +1953,7 @@ fn draw_commits(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &app.tt("No commits to show.", "表示するコミットがありません。"),
@@ -2100,6 +2113,7 @@ fn draw_contributors(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &app.tt("No contributors.", "貢献者がいません。"),
@@ -2135,6 +2149,7 @@ fn draw_branches(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         repo_filter_title(app, app.t("tab_branches"), vis.len(), data.branches.len()),
         app.list_error(),
         &app.tt("No branches.", "ブランチがありません。"),
@@ -2186,6 +2201,7 @@ fn draw_tags(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &app.tt("No tags.", "タグがありません。"),
@@ -2213,6 +2229,7 @@ fn draw_stash(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         repo_filter_title(app, "Stash".to_string(), vis.len(), data.stashes.len()),
         app.list_error(),
         &app.tt("No stashes.", "stash はありません。"),
@@ -2309,7 +2326,12 @@ fn draw_worktrees(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             .add_modifier(Modifier::BOLD),
     );
 
-    let mut state = TableState::default();
+    let mut state = TableState::default().with_offset(keep_offset(
+        app.list_viewport.get().offset,
+        vis.len(),
+        area.height,
+        3,
+    ));
     if !vis.is_empty() {
         state.select(Some(app.list_selected.min(vis.len().saturating_sub(1))));
     }
@@ -2365,16 +2387,20 @@ fn draw_diff(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         diff.files.len()
     );
     let no_changes = app.t("no_changes");
-    render_items(
+    let files = render_items(
         frame,
         split[0],
         pal,
         file_items,
         diff.file_idx,
+        app.diff_offsets.get().0,
         file_title,
         None,
         no_changes.trim(),
     );
+
+    let hunk_offset = app.diff_offsets.get().1;
+    app.diff_offsets.set((files.offset, hunk_offset));
 
     let content_area = if has_hunks {
         let hunk_items: Vec<ListItem> = diff
@@ -2396,16 +2422,18 @@ fn draw_diff(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             },
             diff.hunks.len()
         );
-        render_items(
+        let hunks = render_items(
             frame,
             split[1],
             pal,
             hunk_items,
             diff.hunk_idx,
+            app.diff_offsets.get().1,
             hunk_title,
             None,
             &app.tt("No hunks.", "hunk なし"),
         );
+        app.diff_offsets.set((files.offset, hunks.offset));
         split[2]
     } else {
         split[1]
@@ -2671,6 +2699,7 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
                 pal,
                 items,
                 app.settings_selected,
+                app.settings_viewport.get().offset,
                 app.tt("Repositories", "リポジトリ"),
                 None,
                 &app.tt(
@@ -2715,6 +2744,7 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
                 pal,
                 items,
                 app.settings_member_selected,
+                app.settings_viewport.get().offset,
                 app.tt("Members", "メンバー管理"),
                 None,
                 &app.tt(
@@ -2741,7 +2771,7 @@ fn draw_log(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .position(|&i| i == log.scroll)
         .map_or(0, |i| i + 1);
     let query_display = if app.is_log_filtering() {
-        format!("{}█", query)
+        app.input_display()
     } else if query.is_empty() {
         app.tt("(press / to find)", "(/ で検索)")
     } else {
@@ -2936,6 +2966,7 @@ fn draw_commit_search(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         search.selected,
+        app.commit_search_viewport.get().offset,
         title,
         None,
         &empty,
@@ -3100,7 +3131,12 @@ fn draw_member_matrix(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .row_highlight_style(Style::default().bg(pal.overlay))
         .cell_highlight_style(Style::default().bg(pal.accent).fg(pal.bg))
         .highlight_symbol("▸ ");
-    let mut state = TableState::default();
+    let mut state = TableState::default().with_offset(keep_offset(
+        app.global_members_viewport.get().offset,
+        matrix.rows.len(),
+        area.height,
+        4,
+    ));
     state.select(Some(app.global_member_selected.min(matrix.rows.len() - 1)));
     state.select_column(Some(selected - offset + 1));
     frame.render_stateful_widget(table, area, &mut state);
@@ -3237,7 +3273,12 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         )
         .highlight_symbol("▸ ");
 
-    let mut left_state = ListState::default();
+    let mut left_state = ListState::default().with_offset(keep_offset(
+        app.global_members_viewport.get().offset,
+        vis.len(),
+        split[0].height,
+        2,
+    ));
     if !vis.is_empty() {
         left_state.select(Some(app.global_member_selected.min(vis.len() - 1)));
     }
@@ -3328,7 +3369,12 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .highlight_symbol("▸ ")
         .column_spacing(1);
 
-        let mut right_state = TableState::default();
+        let mut right_state = TableState::default().with_offset(keep_offset(
+            app.global_member_repos_viewport.get().offset,
+            m.contributions.len(),
+            split[1].height,
+            3,
+        ));
         if !m.contributions.is_empty() {
             right_state.select(Some(
                 app.global_member_repo_selected
@@ -3496,6 +3542,7 @@ fn draw_repo_finder(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         finder.selected_idx,
+app.finder_viewport.get().offset,
         list_title,
         None,
         &if finder.loading {
@@ -3603,6 +3650,13 @@ fn help_global_section(app: &App) -> HelpSection {
                 app.tt("move selection (↓ / ↑ too)", "選択を移動（↓ / ↑ も可）"),
             ),
             help_row("g / G", app.tt("first / last", "先頭 / 末尾へ移動")),
+            help_row(
+                "PgUp / PgDn",
+                app.tt(
+                    "one page up / down (Ctrl+U / Ctrl+D: half a page)",
+                    "1画面分 上 / 下へ（Ctrl+U / Ctrl+D は半画面分）",
+                ),
+            ),
             help_row(
                 "t / T",
                 app.tt(
@@ -4528,13 +4582,12 @@ fn draw_op_details(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
 fn draw_prompt(frame: &mut Frame, area: Rect, title: &str, value: &str, pal: Palette) {
     let rect = centered_rect(area, 20, 80, 5);
     clear_popup(frame, rect);
-    // Wrapped, and scrolled to the end: a long path used to run out of the box
-    // with the cursor, so its last characters were typed blind.
+    // Wrapped, and scrolled to the cursor: a long path used to run out of the
+    // box, so its last characters were typed blind.
     let width = rect.width.saturating_sub(2).max(1) as usize;
     let lines = wrap_columns(value, width);
-    let skip = lines
-        .len()
-        .saturating_sub(rect.height.saturating_sub(2) as usize);
+    let cursor = lines.iter().position(|l| l.contains('█')).unwrap_or(0);
+    let skip = (cursor + 1).saturating_sub(rect.height.saturating_sub(2) as usize);
     let body: Vec<Line> = lines.into_iter().skip(skip).map(Line::from).collect();
     frame.render_widget(
         Paragraph::new(body).block(
@@ -4577,10 +4630,20 @@ fn render_path_list(
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &empty,
     ));
+}
+
+/// Where a list that last started at `offset` should start now. Starting over
+/// from the top each frame pinned the cursor to the bottom edge, so that moving
+/// up scrolled the list instead; ratatui still scrolls when the selection would
+/// leave the view. A list that got shorter is pulled back so that it fills its
+/// pane. `chrome` is the rows taken by borders, header and totals.
+fn keep_offset(offset: usize, len: usize, height: u16, chrome: u16) -> usize {
+    offset.min(len.saturating_sub(height.saturating_sub(chrome) as usize))
 }
 
 /// Returns where the list ended up on screen, for callers that need to map a
@@ -4594,6 +4657,7 @@ fn render_items(
     pal: Palette,
     items: Vec<ListItem>,
     selected: usize,
+    offset: usize,
     title: String,
     error: Option<&str>,
     empty: &str,
@@ -4642,7 +4706,7 @@ fn render_items(
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol(HIGHLIGHT_SYMBOL);
-    let mut state = ListState::default();
+    let mut state = ListState::default().with_offset(keep_offset(offset, n, area.height, 2));
     state.select(Some(selected.min(n.saturating_sub(1))));
     frame.render_stateful_widget(list, area, &mut state);
     // Read the offset back *after* rendering: ratatui picks it while drawing,

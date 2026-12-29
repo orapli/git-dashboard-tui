@@ -558,7 +558,7 @@ impl App {
             EditStage::Label => {
                 return vec![
                     self.tt("Label shown in the O menu:", "O メニューに表示する名前:"),
-                    format!("{}█", editor.buf),
+                    super::with_cursor(&editor.buf, editor.cursor),
                     self.tt("Enter: next   Esc: cancel", "Enter: 次へ   Esc: 取消"),
                 ];
             }
@@ -569,7 +569,7 @@ impl App {
                         self.tt("Command for", "コマンド:"),
                         editor.draft_label
                     ),
-                    format!("{}█", editor.buf),
+                    super::with_cursor(&editor.buf, editor.cursor),
                     format!(
                         "{} {}",
                         self.tt("Placeholders:", "プレースホルダ:"),
@@ -624,17 +624,11 @@ impl App {
             match key.code {
                 KeyCode::Esc => self.cancel_tool_edit(),
                 KeyCode::Enter => self.commit_tool_edit(),
-                KeyCode::Backspace => {
+                _ => {
                     if let Some(editor) = self.tool_editor.as_mut() {
-                        editor.buf.pop();
+                        super::edit_line(&mut editor.buf, &mut editor.cursor, &key);
                     }
                 }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    if let Some(editor) = self.tool_editor.as_mut() {
-                        editor.buf.push(c);
-                    }
-                }
-                _ => {}
             }
             return;
         }
@@ -705,6 +699,7 @@ impl App {
         if let Some(editor) = self.tool_editor.as_mut() {
             editor.target = target;
             editor.buf = label;
+            editor.cursor = 0;
             editor.draft_label.clear();
             editor.stage = EditStage::Label;
         }
@@ -745,6 +740,7 @@ impl App {
                 if let Some(editor) = self.tool_editor.as_mut() {
                     editor.draft_label = text;
                     editor.buf = existing;
+                    editor.cursor = 0;
                     editor.stage = EditStage::Command;
                 }
             }

@@ -98,7 +98,7 @@ pub struct MemberStats {
     pub repos: Vec<ScannedRepo>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum RepoTab {
     Status,
     Commits,
@@ -440,6 +440,8 @@ pub enum Job {
     },
     LoadDiff {
         seq: u64,
+        /// The newest one asked for: a job that is no longer it is skipped.
+        newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
         path: PathBuf,
         base: Option<String>,
         target: String,
@@ -452,6 +454,7 @@ pub enum Job {
     },
     LoadBlame {
         seq: u64,
+        newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
         path: PathBuf,
         blame_ref: String,
         file: String,
@@ -497,6 +500,7 @@ pub enum Job {
     },
     LoadCommitPreview {
         seq: u64,
+        newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
         path: PathBuf,
         hash: String,
     },

@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own window. Inside tmux this needs `focus-events on`.
 - Pasting works in every text field. Without an open field a paste is ignored; its letters
   used to run as commands.
+- `PageUp`/`PageDown`, `Home`/`End` and `Ctrl+U`/`Ctrl+D` work in every list, by the height of the
+  list on screen.
+- Text fields have a cursor: arrow keys, `Home`/`End`, `Delete`, `Ctrl+W` and the like.
+- `↑`/`↓` move through the matches while a filter is being typed.
 
 ### Changed
 
@@ -41,10 +45,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shown where a custom command is typed.
 - A bulk pull or fetch reports how many succeeded and which failed, instead of only the last
   result.
+- Each repository tab remembers the selected row, and closing a working-tree diff selects the file
+  last viewed. Clearing the Home filter keeps the selected repository.
+- Messages in the footer disappear after about six seconds. Errors stay.
+- Typing `/` or `~` into a new add-repository prompt replaces the `./` it opens with.
 - `Ctrl+C` closes an open dialog or menu. The footer lists the keys of the open dialog.
 
 ### Fixed
 
+- The selection no longer keeps moving after a held key is released. Queued keys are handled
+  together, and previews and diffs already moved past are not loaded.
+- Moving up in a long list moves the selection. The list used to scroll under a selection stuck to
+  the bottom edge.
+- An idle screen is no longer redrawn ten times a second.
 - `Ctrl` or `Alt` with a letter no longer runs the command of that letter. `Ctrl+Y` used to
   answer yes to a confirmation.
 - A conflict from pull or stash apply is reported as a conflict. The footer showed the fetch
