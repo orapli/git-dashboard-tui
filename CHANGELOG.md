@@ -7,7 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No changes yet.
+### Added
+
+- **`!` shows the full results of the last pull, fetch or stash operation**, failures first.
+- Pasting works in every text field. Without an open field a paste is ignored; its letters
+  used to run as commands.
+- `PageUp`/`PageDown`, `Home`/`End` and `Ctrl+U`/`Ctrl+D` work in every list, by the height of the
+  list on screen.
+- Text fields have a cursor: arrow keys, `Home`/`End`, `Delete`, `Ctrl+W` and the like.
+- `↑`/`↓` move through the matches while a filter is being typed.
+
+### Changed
+
+- **Bulk pull (`P`) and stash apply (`a`) ask first**, as do deleting a custom command and
+  quitting while a pull, fetch or stash operation is running.
+- **The key bar at the bottom shows only the main keys of the screen, on one row.** `?` opens the
+  complete list. The same keys are no longer repeated in list titles and in Home's
+  selected-repository panel.
+- **Confirmations are laid out as question, targets, effect and whether it can be undone**, with
+  Cancel and action buttons. Cancel is selected first; use `←`/`→` and `Enter`, `y`/`n`, or a
+  click. Removing a repository is now called unregistering, because no file is deleted.
+- A bulk pull or fetch reports how many succeeded and which failed, instead of only the last
+  result.
+- Each repository tab remembers the selected row, and closing a working-tree diff selects the file
+  last viewed. Clearing the Home filter keeps the selected repository.
+- Messages in the footer disappear after about six seconds. Errors stay.
+- Typing `/` or `~` into a new add-repository prompt replaces the `./` it opens with.
+- `Ctrl+C` closes an open dialog or menu. The footer lists the keys of the open dialog.
+
+### Fixed
+
+- The selection no longer keeps moving after a held key is released. Queued keys are handled
+  together, and previews and diffs already moved past are not loaded.
+- Moving up in a long list moves the selection. The list used to scroll under a selection stuck to
+  the bottom edge.
+- An idle screen is no longer redrawn ten times a second.
+- `Ctrl` or `Alt` with a letter no longer runs the command of that letter. `Ctrl+Y` used to
+  answer yes to a confirmation.
+- A conflict from pull or stash apply is reported as a conflict. The footer showed the fetch
+  summary, or nothing.
+- The same repository can no longer be pulled twice at once, and repositories cannot be
+  unregistered during a pull or fetch, which credited the result to another repository.
+- On Contributors the footer named `t` as the shell key; it is `T`.
+- Double-width characters no longer cover the left border of a popup.
 
 ## [0.7.0] - 2026-12-26
 

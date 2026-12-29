@@ -445,7 +445,7 @@ impl App {
             EditStage::Label => {
                 return vec![
                     self.tt("Label shown in the O menu:", "O メニューに表示する名前:"),
-                    format!("{}█", editor.buf),
+                    super::with_cursor(&editor.buf, editor.cursor),
                     self.tt("Enter: next   Esc: cancel", "Enter: 次へ   Esc: 取消"),
                 ];
             }
@@ -456,7 +456,7 @@ impl App {
                         self.tt("Command for", "コマンド:"),
                         editor.draft_label
                     ),
-                    format!("{}█", editor.buf),
+                    super::with_cursor(&editor.buf, editor.cursor),
                     format!(
                         "{} {}",
                         self.tt("Placeholders:", "プレースホルダ:"),
@@ -511,17 +511,11 @@ impl App {
             match key.code {
                 KeyCode::Esc => self.cancel_tool_edit(),
                 KeyCode::Enter => self.commit_tool_edit(),
-                KeyCode::Backspace => {
+                _ => {
                     if let Some(editor) = self.tool_editor.as_mut() {
-                        editor.buf.pop();
+                        super::edit_line(&mut editor.buf, &mut editor.cursor, &key);
                     }
                 }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    if let Some(editor) = self.tool_editor.as_mut() {
-                        editor.buf.push(c);
-                    }
-                }
-                _ => {}
             }
             return;
         }
@@ -557,9 +551,7 @@ impl App {
             }
             KeyCode::Char('d') => {
                 if selected < len {
-                    self.prefs.custom_commands.remove(selected);
-                    self.set_tool_edit_selection(selected.min(len.saturating_sub(2)));
-                    self.persist_prefs();
+                    self.confirm = Some(Confirm::DeleteCommand(selected));
                 }
             }
             KeyCode::Char('w') => {
@@ -570,6 +562,15 @@ impl App {
                 self.persist_prefs();
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn delete_custom_command(&mut self, index: usize) {
+        let len = self.prefs.custom_commands.len();
+        if index < len {
+            self.prefs.custom_commands.remove(index);
+            self.set_tool_edit_selection(index.min(len.saturating_sub(2)));
+            self.persist_prefs();
         }
     }
 
@@ -585,6 +586,7 @@ impl App {
         if let Some(editor) = self.tool_editor.as_mut() {
             editor.target = target;
             editor.buf = label;
+            editor.cursor = 0;
             editor.draft_label.clear();
             editor.stage = EditStage::Label;
         }
@@ -625,6 +627,7 @@ impl App {
                 if let Some(editor) = self.tool_editor.as_mut() {
                     editor.draft_label = text;
                     editor.buf = existing;
+                    editor.cursor = 0;
                     editor.stage = EditStage::Command;
                 }
             }

@@ -341,14 +341,6 @@ impl App {
         (0..self.repos.len()).any(|i| self.row_is_missing(i))
     }
 
-    /// The folders the open confirmation would unregister.
-    pub fn confirming_forget(&self) -> Option<&[PathBuf]> {
-        match &self.confirm {
-            Some(Confirm::ForgetMissing(paths)) => Some(paths),
-            _ => None,
-        }
-    }
-
     pub(super) fn begin_forget_missing(&mut self) {
         let missing = self.missing_repos();
         if missing.is_empty() {
@@ -356,6 +348,9 @@ impl App {
                 "No registered folder is missing",
                 "存在しないフォルダの登録はありません",
             );
+            return;
+        }
+        if self.refuse_removal_while_syncing() {
             return;
         }
         self.confirm = Some(Confirm::ForgetMissing(missing));

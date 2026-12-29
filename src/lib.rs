@@ -11,14 +11,17 @@ pub mod i18n;
 pub mod syntax;
 pub mod ui;
 
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
+use crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyEventKind, MouseEventKind,
+};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{cursor, execute};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use app::{App, RepoTab, Screen, SettingsTab};
 pub use colors::Palette;
@@ -88,6 +91,8 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
 fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
     terminal::enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    // On its own: legacy Windows consoles report it as unsupported.
+    let _ = execute!(io::stdout(), EnableBracketedPaste);
     ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))
 }
 
@@ -95,6 +100,7 @@ fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
 /// the alternate screen.
 fn restore_terminal() {
     let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
 }
 
@@ -124,12 +130,22 @@ fn terminal_panic_hook(
     })
 }
 
+/// Longest stretch of queued input handled before the screen is drawn again, so
+/// that a held key keeps showing progress.
+const INPUT_BATCH: Duration = Duration::from_millis(30);
+
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()> {
     let mut mouse_capture_enabled = true;
     let mut selection_frame_drawn = false;
+    let mut dirty = true;
+    let mut last_draw = Instant::now();
+    let mut last_input = Instant::now();
     while !app.should_quit {
-        app.drain_messages();
+        dirty |= app.drain_messages();
         app.maybe_auto_refresh();
+        dirty |= app.expire_status(Instant::now());
+        // Taking over from another program needs a full repaint.
+        dirty |= app.handoff_pending();
         if let Some(tool) = app.take_work_tool() {
             let result = if tool.wait {
                 leave_tui();
@@ -176,7 +192,16 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
         if std::mem::take(&mut app.selection_redraw) {
             selection_frame_drawn = false;
         }
-        if !app.text_selection_mode || !selection_frame_drawn {
+        // Nothing changes on an idle screen, so it is drawn only for a result
+        // or a key press, for the spinner, and once a second for ages and the
+        // like that move with the clock.
+        let since_draw = last_draw.elapsed();
+        let due = dirty
+            || since_draw >= Duration::from_secs(1)
+            || app.is_busy() && since_draw >= Duration::from_millis(100);
+        if !app.text_selection_mode && due || app.text_selection_mode && !selection_frame_drawn {
+            dirty = false;
+            last_draw = Instant::now();
             terminal.draw(|frame| ui::draw(frame, app))?;
             selection_frame_drawn = app.text_selection_mode;
         }
@@ -189,22 +214,53 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             selection_frame_drawn = false;
         }
 
-        if event::poll(Duration::from_millis(100))? {
+        // Results are looked for often while one may be on its way: the answer
+        // to a key press should not wait for the next tenth of a second.
+        let wait = if app.is_busy() || last_input.elapsed() < Duration::from_secs(1) {
+            Duration::from_millis(15)
+        } else {
+            Duration::from_millis(100)
+        };
+        if !event::poll(wait)? {
+            continue;
+        }
+        // Take everything that is queued before drawing. One frame per key made
+        // a held key run on after it was released.
+        let batch = Instant::now();
+        loop {
+            let mut clicked = false;
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     app.handle_key(key);
                 }
+                Event::Paste(text) => app.handle_paste(&text),
                 // Reports already queued when `v` released the mouse must not
                 // move the selection underneath the frozen frame.
                 Event::Mouse(mouse) if !app.text_selection_mode => {
                     app.handle_mouse(mouse);
+                    clicked = matches!(mouse.kind, MouseEventKind::Down(_));
                 }
                 // The frozen frame no longer fits, and the terminal dropped
                 // its selection anyway: draw once at the new size.
                 Event::Resize(..) => selection_frame_drawn = false,
                 _ => {}
             }
+            // What follows is meant for a screen that has not been shown yet,
+            // or for the program about to start. The next click also needs the
+            // rows as they are drawn after this one.
+            if app.should_quit
+                || clicked
+                || app.handoff_pending()
+                || app.confirm_view().is_some()
+                || app.text_selection_mode == mouse_capture_enabled
+                || batch.elapsed() >= INPUT_BATCH
+                || !event::poll(Duration::ZERO)?
+            {
+                break;
+            }
         }
+        dirty = true;
+        last_input = Instant::now();
     }
     Ok(())
 }
@@ -237,6 +293,7 @@ fn leave_tui() {
     let _ = terminal::disable_raw_mode();
     let mut out = io::stdout();
     let _ = execute!(out, LeaveAlternateScreen, DisableMouseCapture, cursor::Show);
+    let _ = execute!(out, DisableBracketedPaste);
     let _ = out.flush();
 }
 

@@ -98,7 +98,7 @@ pub struct MemberStats {
     pub repos: Vec<ScannedRepo>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum RepoTab {
     Status,
     Commits,
@@ -319,6 +319,18 @@ pub enum Confirm {
     /// Registrations whose folder no longer exists.
     ForgetMissing(Vec<PathBuf>),
     DeleteMember(usize),
+    /// Index into `prefs.custom_commands`.
+    DeleteCommand(usize),
+    /// Rows to pull.
+    BulkPull(Vec<usize>),
+    /// Quit although Git operations are still running.
+    Quit,
+    ApplyStash {
+        repo_idx: usize,
+        stash_ref: String,
+        stash_hash: String,
+        label: String,
+    },
     DropStash {
         repo_idx: usize,
         stash_ref: String,
@@ -428,6 +440,8 @@ pub enum Job {
     },
     LoadDiff {
         seq: u64,
+        /// The newest one asked for: a job that is no longer it is skipped.
+        newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
         path: PathBuf,
         base: Option<String>,
         target: String,
@@ -440,6 +454,7 @@ pub enum Job {
     },
     LoadBlame {
         seq: u64,
+        newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
         path: PathBuf,
         blame_ref: String,
         file: String,
@@ -485,6 +500,7 @@ pub enum Job {
     },
     LoadCommitPreview {
         seq: u64,
+        newest: std::sync::Arc<std::sync::atomic::AtomicU64>,
         path: PathBuf,
         hash: String,
     },

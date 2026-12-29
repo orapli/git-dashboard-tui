@@ -961,3 +961,37 @@ fn test_integration_diff_paths_are_literal_and_from_the_top() {
         assert_eq!(added, ["wanted"], "{}", root.display());
     }
 }
+
+/// Git names a conflict on stdout only. The error used to be stderr alone: the
+/// fetch summary for a pull, which reads like a success.
+#[test]
+fn test_integration_conflicts_are_reported_as_conflicts() {
+    use git_dashboard_tui::config::Language;
+    use git_dashboard_tui::git::pull_repository;
+    let origin = TempRepo::new("conflict_origin");
+    origin.write_file("file.txt", "base\n");
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "base"]);
+
+    let work = TempRepo::new("conflict_work");
+    work.git(&["remote", "add", "origin", origin.path.to_str().unwrap()]);
+    work.git(&["config", "pull.rebase", "false"]);
+    work.git(&["fetch", "origin"]);
+    work.git(&["reset", "--hard", "origin/main"]);
+    work.git(&["branch", "--set-upstream-to=origin/main"]);
+
+    origin.write_file("file.txt", "theirs\n");
+    origin.git(&["commit", "-am", "theirs"]);
+    work.write_file("file.txt", "ours\n");
+    work.git(&["commit", "-am", "ours"]);
+    let err = pull_repository(&work.path, Language::English).unwrap_err();
+    assert!(err.contains("CONFLICT"), "{err}");
+
+    work.git(&["merge", "--abort"]);
+    work.write_file("file.txt", "stashed\n");
+    work.git(&["stash", "push", "-m", "wip"]);
+    work.write_file("file.txt", "moved on\n");
+    work.git(&["commit", "-am", "moved on"]);
+    let err = apply_stash(&work.path, "stash@{0}").unwrap_err();
+    assert!(err.contains("CONFLICT"), "{err}");
+}

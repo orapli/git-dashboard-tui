@@ -27,11 +27,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
         area,
     );
 
-    // The hint bar takes a second row only when the hints don't fit on one.
-    // A fixed one-row footer silently cut the tail off every screen — Home's
-    // hints need 154 columns in English, so on a normal terminal the last
-    // third of them, `o sort` and `q quit` among them, simply did not exist as
-    // far as the user could tell.
+    // Every screen's hints fit one row at 80 columns. A narrower terminal
+    // gets a second row rather than having the tail silently cut off.
     let hint_rows = footer_hint_rows(app, area.width);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -90,7 +87,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             })
             .collect();
         let rect = centered_rect(area, 40, 90, items.len() as u16 + 2);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         frame.render_widget(
             // Clear also resets the foreground to the terminal's default, which
             // is black on a light-themed terminal: set both colors.
@@ -103,6 +100,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             pal,
             items,
             menu.selected,
+            0,
             app.tt(
                 "Copy — 1-9 or Enter, Esc: close",
                 "コピー — 1-9 か Enter、Esc: 閉じる",
@@ -116,7 +114,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         // commands, and a fixed box silently cut the last entries off.
         let lines = app.tool_menu_lines();
         let rect = centered_rect(area, 30, 90, lines.len() as u16 + 2);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         frame.render_widget(
             Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
                 .block(Block::bordered().title(app.tt("Open in tool", "ツールで開く")))
@@ -127,7 +125,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.tool_editor.is_some() {
         let lines = app.tool_editor_lines();
         let rect = centered_rect(area, 40, 100, lines.len() as u16 + 2);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         frame.render_widget(
             Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
                 .block(Block::bordered().title(app.tt("Custom commands", "追加コマンド")))
@@ -138,7 +136,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.nav_popup {
         let rect = navigation_popup_rect(area);
         app.nav_popup_rect.set(rect);
-        frame.render_widget(Clear, rect);
+        clear_popup(frame, rect);
         let labels = [
             app.tt("Settings", "設定"),
             app.tt("Worktrees", "Worktree"),
@@ -167,13 +165,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
         );
     }
     if app.is_adding_repo() {
-        let value = format!("{}█", app.input_buf());
-        draw_prompt(frame, area, &app.prompt_title(), &value, pal);
+        draw_prompt(frame, area, &app.prompt_title(), &app.input_display(), pal);
     }
-    if let Some(paths) = app.confirming_forget() {
-        draw_forget_missing(frame, app, area, paths, pal);
-    } else if let Some(msg) = app.confirm_message() {
-        draw_prompt(frame, area, &msg, app.confirm_detail().unwrap_or(""), pal);
+    if app.op_details {
+        draw_op_details(frame, app, area, pal);
+    }
+    if let Some(view) = app.confirm_view() {
+        draw_confirm(frame, app, area, &view, pal);
     }
 }
 
@@ -204,7 +202,7 @@ fn draw_selection(frame: &mut Frame, app: &App, view: &SelectionView, area: Rect
             lines.push(Line::raw(part));
         }
     }
-    frame.render_widget(Clear, area);
+    clear_popup(frame, area);
     frame.render_widget(Paragraph::new(lines), area);
 }
 
@@ -456,9 +454,8 @@ fn pack_hints(
     rows
 }
 
-/// Two rows fit Home's hints down to a 71-column terminal in Japanese and 77
-/// in English; below that the ellipsis takes over rather than the footer
-/// growing without bound.
+/// Beyond this the ellipsis takes over rather than the footer growing without
+/// bound.
 const MAX_HINT_ROWS: usize = 2;
 
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
@@ -483,20 +480,20 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         );
     }
     let (msg, color) = if let Some(e) = app.error.as_deref() {
-        (e, pal.red)
+        (app.footer_message(e), pal.red)
+    } else if app.is_filtering() || app.is_workspace_querying() {
+        (format!("/ {}", app.input_display()), pal.accent)
     } else if !app.status.is_empty() {
-        (app.status.as_str(), pal.yellow)
-    } else if app.is_filtering() {
-        (app.input_buf(), pal.accent)
+        (app.footer_message(&app.status), pal.yellow)
     } else {
-        ("", pal.muted)
+        (String::new(), pal.muted)
     };
     // A status line reading "Fetching..." looks the same whether the fetch is
     // running or wedged. The spinner is the difference.
     let msg = if app.is_busy() && !msg.is_empty() {
         format!("{} {msg}", app.spinner())
     } else {
-        msg.to_string()
+        msg
     };
     // Terminals extend the last row's background into the window padding. In
     // the hint bar's color it jutted out past the bar on both sides, so this
@@ -639,11 +636,18 @@ fn draw_workspace(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             .add_modifier(Modifier::BOLD),
     )
     .highlight_symbol(HIGHLIGHT_SYMBOL);
-    let mut selection = TableState::default().with_selected(if indices.is_empty() {
-        None
-    } else {
-        Some(app.workspace.selected)
-    });
+    let mut selection = TableState::default()
+        .with_offset(keep_offset(
+            app.workspace_viewport.get().offset,
+            indices.len(),
+            parts[1].height,
+            3,
+        ))
+        .with_selected(if indices.is_empty() {
+            None
+        } else {
+            Some(app.workspace.selected)
+        });
     frame.render_stateful_widget(table, parts[1], &mut selection);
     app.workspace_viewport.set(ListViewport {
         y: parts[1].y.saturating_add(2),
@@ -768,9 +772,9 @@ fn draw_home(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         let parts = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(5),
-            // Six lines inside the border: the attention reason, the full
-            // path, the two freshness stamps, the key hints, CI and PR.
-            Constraint::Length(8),
+            // Five lines inside the border: the attention reason, the full
+            // path, the two freshness stamps, CI and PR.
+            Constraint::Length(7),
         ])
         .split(area);
         let counts = app.home_counts();
@@ -1159,7 +1163,14 @@ fn draw_home(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
     } else {
         String::new()
     };
-    let group_str = format!(" [Group: {}]", app.group_filter_label());
+    let group_str = match app.group_filter {
+        Some(_) => format!(
+            " [{}: {}]",
+            app.tt("Group", "グループ"),
+            app.group_filter_label()
+        ),
+        None => String::new(),
+    };
     let attention_str = if app.attention_only {
         format!("  ⚠{}", app.tt("needs attention", "要対応"))
     } else {
@@ -1200,7 +1211,12 @@ fn draw_home(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .highlight_symbol(HIGHLIGHT_SYMBOL)
         .column_spacing(1);
 
-    let mut state = TableState::default().with_offset(app.home_offset.get());
+    let mut state = TableState::default().with_offset(keep_offset(
+        app.home_offset.get(),
+        indices.len(),
+        area.height,
+        3,
+    ));
     if !indices.is_empty() {
         state.select(Some(app.home_selected.min(indices.len() - 1)));
     }
@@ -1874,7 +1890,7 @@ fn draw_commits(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         })
         .collect();
     let query_display = if app.is_commit_filtering() {
-        format!("{}█", query)
+        app.input_display()
     } else if query.is_empty() {
         app.tt("(press / to find)", "(/ で検索)")
     } else {
@@ -1937,6 +1953,7 @@ fn draw_commits(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &app.tt("No commits to show.", "表示するコミットがありません。"),
@@ -2096,6 +2113,7 @@ fn draw_contributors(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &app.tt("No contributors.", "貢献者がいません。"),
@@ -2131,6 +2149,7 @@ fn draw_branches(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         repo_filter_title(app, app.t("tab_branches"), vis.len(), data.branches.len()),
         app.list_error(),
         &app.tt("No branches.", "ブランチがありません。"),
@@ -2182,6 +2201,7 @@ fn draw_tags(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &app.tt("No tags.", "タグがありません。"),
@@ -2209,6 +2229,7 @@ fn draw_stash(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         repo_filter_title(app, "Stash".to_string(), vis.len(), data.stashes.len()),
         app.list_error(),
         &app.tt("No stashes.", "stash はありません。"),
@@ -2305,7 +2326,12 @@ fn draw_worktrees(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             .add_modifier(Modifier::BOLD),
     );
 
-    let mut state = TableState::default();
+    let mut state = TableState::default().with_offset(keep_offset(
+        app.list_viewport.get().offset,
+        vis.len(),
+        area.height,
+        3,
+    ));
     if !vis.is_empty() {
         state.select(Some(app.list_selected.min(vis.len().saturating_sub(1))));
     }
@@ -2361,16 +2387,20 @@ fn draw_diff(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         diff.files.len()
     );
     let no_changes = app.t("no_changes");
-    render_items(
+    let files = render_items(
         frame,
         split[0],
         pal,
         file_items,
         diff.file_idx,
+        app.diff_offsets.get().0,
         file_title,
         None,
         no_changes.trim(),
     );
+
+    let hunk_offset = app.diff_offsets.get().1;
+    app.diff_offsets.set((files.offset, hunk_offset));
 
     let content_area = if has_hunks {
         let hunk_items: Vec<ListItem> = diff
@@ -2392,16 +2422,18 @@ fn draw_diff(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
             },
             diff.hunks.len()
         );
-        render_items(
+        let hunks = render_items(
             frame,
             split[1],
             pal,
             hunk_items,
             diff.hunk_idx,
+            app.diff_offsets.get().1,
             hunk_title,
             None,
             &app.tt("No hunks.", "hunk なし"),
         );
+        app.diff_offsets.set((files.offset, hunks.offset));
         split[2]
     } else {
         split[1]
@@ -2667,10 +2699,8 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
                 pal,
                 items,
                 app.settings_selected,
-                app.tt(
-                    "Repositories (a: add, A: bulk add, g: group, e: alias, d: delete)",
-                    "リポジトリ (a: 追加, A: 一括追加, g: グループ, e: 別名, d: 削除)",
-                ),
+                app.settings_viewport.get().offset,
+                app.tt("Repositories", "リポジトリ"),
                 None,
                 &app.tt(
                     "No repositories. Press a to add, A to bulk add.",
@@ -2714,10 +2744,8 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
                 pal,
                 items,
                 app.settings_member_selected,
-                app.tt(
-                    "Members (Space: toggle active, a: add, e: edit aliases, d: delete)",
-                    "メンバー管理 (Space: 在籍切替, a: 追加, e: 別名編集, d: 削除)",
-                ),
+                app.settings_viewport.get().offset,
+                app.tt("Members", "メンバー管理"),
                 None,
                 &app.tt(
                     "No members registered. Press a to add member.",
@@ -2743,7 +2771,7 @@ fn draw_log(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .position(|&i| i == log.scroll)
         .map_or(0, |i| i + 1);
     let query_display = if app.is_log_filtering() {
-        format!("{}█", query)
+        app.input_display()
     } else if query.is_empty() {
         app.tt("(press / to find)", "(/ で検索)")
     } else {
@@ -2938,6 +2966,7 @@ fn draw_commit_search(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         search.selected,
+        app.commit_search_viewport.get().offset,
         title,
         None,
         &empty,
@@ -3102,7 +3131,12 @@ fn draw_member_matrix(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .row_highlight_style(Style::default().bg(pal.overlay))
         .cell_highlight_style(Style::default().bg(pal.accent).fg(pal.bg))
         .highlight_symbol("▸ ");
-    let mut state = TableState::default();
+    let mut state = TableState::default().with_offset(keep_offset(
+        app.global_members_viewport.get().offset,
+        matrix.rows.len(),
+        area.height,
+        4,
+    ));
     state.select(Some(app.global_member_selected.min(matrix.rows.len() - 1)));
     state.select_column(Some(selected - offset + 1));
     frame.render_stateful_widget(table, area, &mut state);
@@ -3239,7 +3273,12 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         )
         .highlight_symbol("▸ ");
 
-    let mut left_state = ListState::default();
+    let mut left_state = ListState::default().with_offset(keep_offset(
+        app.global_members_viewport.get().offset,
+        vis.len(),
+        split[0].height,
+        2,
+    ));
     if !vis.is_empty() {
         left_state.select(Some(app.global_member_selected.min(vis.len() - 1)));
     }
@@ -3297,7 +3336,7 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         );
 
         let right_title = format!(
-            "{} - {} ({} repos, {} commits)  [Enter: Open Repo]",
+            "{} - {} ({} repos, {} commits)",
             app.tt("Involved Repositories", "担当・関与リポジトリ"),
             m.canonical_name,
             m.repo_count,
@@ -3330,7 +3369,12 @@ fn draw_global_members(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .highlight_symbol("▸ ")
         .column_spacing(1);
 
-        let mut right_state = TableState::default();
+        let mut right_state = TableState::default().with_offset(keep_offset(
+            app.global_member_repos_viewport.get().offset,
+            m.contributions.len(),
+            split[1].height,
+            3,
+        ));
         if !m.contributions.is_empty() {
             right_state.select(Some(
                 app.global_member_repo_selected
@@ -3483,10 +3527,7 @@ fn draw_repo_finder(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         .collect();
 
     let list_title = if finder.filter.is_empty() {
-        app.tt(
-            "Found Repositories  (Space: toggle, a: select all, Enter: import)",
-            "検出されたリポジトリ  (Space: 選択, a: 全選択, Enter: 登録)",
-        )
+        app.tt("Found Repositories", "検出されたリポジトリ")
     } else {
         format!(
             "{}  (filter: {})",
@@ -3501,6 +3542,7 @@ fn draw_repo_finder(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
         pal,
         items,
         finder.selected_idx,
+app.finder_viewport.get().offset,
         list_title,
         None,
         &if finder.loading {
@@ -3554,7 +3596,13 @@ fn help_global_section(app: &App) -> HelpSection {
         screens: &[],
         title: app.tt("Global", "全体"),
         rows: vec![
-            help_row("q / Ctrl+C", app.tt("quit", "終了")),
+            help_row(
+                "q / Ctrl+C",
+                app.tt(
+                    "quit; asks first while a pull, fetch or stash is running",
+                    "終了。pull・fetch・stash の実行中は確認します",
+                ),
+            ),
             help_row(
                 "v",
                 app.tt(
@@ -3584,6 +3632,13 @@ fn help_global_section(app: &App) -> HelpSection {
                 ),
             ),
             help_row(
+                "!",
+                app.tt(
+                    "full results of the last pull, fetch or stash",
+                    "直前の pull・fetch・stash の結果をすべて表示",
+                ),
+            ),
+            help_row(
                 "/",
                 app.tt(
                     "filter current list; the labelled query and shown/total count stay visible",
@@ -3595,6 +3650,13 @@ fn help_global_section(app: &App) -> HelpSection {
                 app.tt("move selection (↓ / ↑ too)", "選択を移動（↓ / ↑ も可）"),
             ),
             help_row("g / G", app.tt("first / last", "先頭 / 末尾へ移動")),
+            help_row(
+                "PgUp / PgDn",
+                app.tt(
+                    "one page up / down (Ctrl+U / Ctrl+D: half a page)",
+                    "1画面分 上 / 下へ（Ctrl+U / Ctrl+D は半画面分）",
+                ),
+            ),
             help_row(
                 "t / T",
                 app.tt(
@@ -3624,8 +3686,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "j k",
                     app.tt(
-                        "move    enter open    a/d add/delete",
-                        "移動    enter 開く    a/d 追加/削除",
+                        "move    enter open    a/d add/unregister",
+                        "移動    enter 開く    a/d 追加/登録を外す",
                     ),
                 ),
                 help_row(
@@ -3652,8 +3714,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "P / F",
                     app.tt(
-                        "bulk pull / bulk fetch all filtered repos",
-                        "絞り込み中の全リポジトリへ一括 pull / fetch",
+                        "bulk pull (asks first) / bulk fetch all filtered repos",
+                        "絞り込み中の全リポジトリへ一括 pull（確認あり） / fetch",
                     ),
                 ),
                 help_row(
@@ -3954,8 +4016,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "a / e / d",
                     app.tt(
-                        "add / edit aliases / delete member or repo",
-                        "追加 / 別名の編集 / メンバー・リポジトリの削除",
+                        "add / edit aliases / delete member, unregister repo",
+                        "追加 / 別名の編集 / メンバーの削除・リポジトリの登録解除",
                     ),
                 ),
                 help_row(
@@ -4316,6 +4378,25 @@ fn centered_rect(area: Rect, min_w: u16, max_w: u16, h: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// Empty the area a popup is about to cover. A double-width character that
+/// starts just left of it would still be drawn over the popup's border, so it
+/// goes too.
+fn clear_popup(frame: &mut Frame, rect: Rect) {
+    use unicode_width::UnicodeWidthStr;
+    frame.render_widget(Clear, rect);
+    let Some(left) = rect.x.checked_sub(1) else {
+        return;
+    };
+    let buf = frame.buffer_mut();
+    for y in rect.top()..rect.bottom() {
+        if let Some(cell) = buf.cell_mut((left, y))
+            && cell.symbol().width() > 1
+        {
+            cell.set_symbol(" ");
+        }
+    }
+}
+
 /// Break `text` into pieces at most `width` columns wide, anywhere.
 fn wrap_columns(text: &str, width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
@@ -4333,46 +4414,157 @@ fn wrap_columns(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// The confirmation for unregistering missing folders, listing which ones: as
-/// many as fit, and how many more there are.
-fn draw_forget_missing(
+/// A confirmation: the question, what it acts on (as many as fit, and how many
+/// more there are), what happens, whether it can be undone, and the buttons.
+fn draw_confirm(
     frame: &mut Frame,
     app: &App,
     area: Rect,
-    paths: &[std::path::PathBuf],
+    view: &crate::app::ConfirmView,
     pal: Palette,
 ) {
-    let note = app.tt(
-        "Only the registrations are removed. No file is deleted.",
-        "登録だけを外します。ファイルは削除しません。",
-    );
-    let rect = centered_rect(area, 40, 90, (paths.len() as u16).saturating_add(4));
-    let room = rect.height.saturating_sub(4).max(1) as usize;
-    let shown = if paths.len() > room {
-        room.saturating_sub(1)
-    } else {
-        paths.len()
+    use unicode_width::UnicodeWidthStr;
+    let accent = if view.danger { pal.red } else { pal.accent };
+    // Inside the border and one column of padding on each side.
+    let width = area
+        .width
+        .clamp(40, 76)
+        .min(area.width)
+        .saturating_sub(4)
+        .max(1) as usize;
+    let wrapped = |text: &str, style: Style| -> Vec<Line<'static>> {
+        wrap_columns(text, width)
+            .into_iter()
+            .map(|l| Line::styled(l, style))
+            .collect()
     };
-    let width = rect.width.saturating_sub(2) as usize;
-    let mut lines = vec![Line::raw(note), Line::raw("")];
-    lines.extend(paths[..shown].iter().map(|p| {
-        Line::styled(
-            truncate_middle(&p.display().to_string(), width),
-            Style::default().fg(pal.subtext),
-        )
-    }));
-    if shown < paths.len() {
-        let more = paths.len() - shown;
-        lines.push(Line::raw(
-            app.tt(&format!("… and {more} more"), &format!("… ほか {more} 件")),
-        ));
+    let mut body = wrapped(
+        &view.question,
+        Style::default().add_modifier(Modifier::BOLD),
+    );
+    let mut effect = wrapped(&view.note, Style::default());
+    effect.extend(wrapped(
+        &view.undo,
+        Style::default().fg(if view.danger { pal.red } else { pal.subtext }),
+    ));
+
+    // Besides the targets and the blank line above them: the text, two blank
+    // lines and the buttons.
+    let fixed = body.len() + effect.len() + 3;
+    let targets = view.targets.len();
+    let gap = usize::from(targets > 0);
+    let wanted = fixed + gap + targets + 2;
+    let rect = centered_rect(area, 40, 76, wanted.min(u16::MAX as usize) as u16);
+    let inner = rect.height.saturating_sub(2) as usize;
+    if targets > 0 {
+        let room = inner.saturating_sub(fixed + gap).max(1);
+        let shown = if targets > room { room - 1 } else { targets };
+        body.push(Line::raw(""));
+        body.extend(view.targets[..shown].iter().map(|t| {
+            Line::styled(
+                format!("  {}", truncate_middle(t, width.saturating_sub(2))),
+                Style::default().fg(pal.accent),
+            )
+        }));
+        if shown < targets {
+            let more = targets - shown;
+            body.push(Line::raw(app.tt(
+                &format!("  … and {more} more"),
+                &format!("  … ほか {more} 件"),
+            )));
+        }
     }
-    frame.render_widget(Clear, rect);
+    body.push(Line::raw(""));
+    body.extend(effect);
+    body.push(Line::raw(""));
+    // How to answer is the last thing to give up on a short terminal.
+    body.truncate(inner.saturating_sub(1));
+
+    let title = if view.danger {
+        format!(" ⚠ {} ", view.action)
+    } else {
+        format!(" {} ", view.action)
+    };
+    let block = Block::bordered()
+        .title(title)
+        .title_style(Style::default().fg(accent).add_modifier(Modifier::BOLD))
+        .border_style(Style::default().fg(accent))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .style(Style::default().bg(pal.surface).fg(pal.text));
+    let content = block.inner(rect);
+    clear_popup(frame, rect);
+    frame.render_widget(block, rect);
+    frame.render_widget(Paragraph::new(body), content);
+
+    let labels = [
+        format!(" (n) {} ", app.tt("Cancel", "やめる")),
+        format!(" (y) {} ", view.action),
+    ];
+    let mut buttons = [Rect::default(); 2];
+    let mut x = content.x;
+    if content.height > 0 {
+        for (i, label) in labels.into_iter().enumerate() {
+            let w = (label.width() as u16).min(content.right().saturating_sub(x));
+            let button = Rect::new(x, content.bottom() - 1, w, 1);
+            let style = if (i == 1) == app.confirm_focus_action {
+                let bg = if i == 1 { accent } else { pal.text };
+                Style::default()
+                    .fg(pal.bg)
+                    .bg(bg)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(pal.text).bg(pal.overlay)
+            };
+            frame.render_widget(Paragraph::new(label).style(style), button);
+            buttons[i] = button;
+            x = (x + w + 2).min(content.right());
+        }
+    }
+    app.confirm_buttons.set(buttons);
+}
+
+/// The `!` popup: every result in full, failures first.
+fn draw_op_details(frame: &mut Frame, app: &App, area: Rect, pal: Palette) {
+    let width = area.width.clamp(40, 100).min(area.width).saturating_sub(2) as usize;
+    let mut results: Vec<_> = app.op_results.iter().collect();
+    results.sort_by_key(|r| r.ok);
+    let mut lines = Vec::new();
+    for r in results {
+        let (mark, color) = if r.ok {
+            ("✓", pal.green)
+        } else {
+            ("✗", pal.red)
+        };
+        lines.push(Line::styled(
+            truncate_middle(&format!("{mark} {}", r.name), width),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ));
+        for line in r.text.lines() {
+            let line = crate::git::expand_tabs(line, crate::git::TAB_WIDTH);
+            lines.extend(
+                wrap_columns(&line, width.saturating_sub(2).max(1))
+                    .into_iter()
+                    .map(|l| Line::raw(format!("  {l}"))),
+            );
+        }
+    }
+    let rect = centered_rect(
+        area,
+        40,
+        100,
+        (lines.len() + 2).min(u16::MAX as usize) as u16,
+    );
+    let max = lines
+        .len()
+        .saturating_sub(rect.height.saturating_sub(2) as usize);
+    let scroll = app.op_scroll.get().min(max);
+    app.op_scroll.set(scroll);
+    clear_popup(frame, rect);
     frame.render_widget(
-        Paragraph::new(lines)
+        Paragraph::new(lines.into_iter().skip(scroll).collect::<Vec<_>>())
             .block(
                 Block::bordered()
-                    .title(app.confirm_message().unwrap_or_default())
+                    .title(app.tt("Last results — Esc: close", "直前の実行結果 — Esc: 閉じる"))
                     .border_style(Style::default().fg(pal.accent)),
             )
             .style(Style::default().bg(pal.surface).fg(pal.text)),
@@ -4382,14 +4574,13 @@ fn draw_forget_missing(
 
 fn draw_prompt(frame: &mut Frame, area: Rect, title: &str, value: &str, pal: Palette) {
     let rect = centered_rect(area, 20, 80, 5);
-    frame.render_widget(Clear, rect);
-    // Wrapped, and scrolled to the end: a long path used to run out of the box
-    // with the cursor, so its last characters were typed blind.
+    clear_popup(frame, rect);
+    // Wrapped, and scrolled to the cursor: a long path used to run out of the
+    // box, so its last characters were typed blind.
     let width = rect.width.saturating_sub(2).max(1) as usize;
     let lines = wrap_columns(value, width);
-    let skip = lines
-        .len()
-        .saturating_sub(rect.height.saturating_sub(2) as usize);
+    let cursor = lines.iter().position(|l| l.contains('█')).unwrap_or(0);
+    let skip = (cursor + 1).saturating_sub(rect.height.saturating_sub(2) as usize);
     let body: Vec<Line> = lines.into_iter().skip(skip).map(Line::from).collect();
     frame.render_widget(
         Paragraph::new(body).block(
@@ -4432,10 +4623,20 @@ fn render_path_list(
         pal,
         items,
         app.list_selected,
+        app.list_viewport.get().offset,
         title,
         app.list_error(),
         &empty,
     ));
+}
+
+/// Where a list that last started at `offset` should start now. Starting over
+/// from the top each frame pinned the cursor to the bottom edge, so that moving
+/// up scrolled the list instead; ratatui still scrolls when the selection would
+/// leave the view. A list that got shorter is pulled back so that it fills its
+/// pane. `chrome` is the rows taken by borders, header and totals.
+fn keep_offset(offset: usize, len: usize, height: u16, chrome: u16) -> usize {
+    offset.min(len.saturating_sub(height.saturating_sub(chrome) as usize))
 }
 
 /// Returns where the list ended up on screen, for callers that need to map a
@@ -4449,6 +4650,7 @@ fn render_items(
     pal: Palette,
     items: Vec<ListItem>,
     selected: usize,
+    offset: usize,
     title: String,
     error: Option<&str>,
     empty: &str,
@@ -4497,7 +4699,7 @@ fn render_items(
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol(HIGHLIGHT_SYMBOL);
-    let mut state = ListState::default();
+    let mut state = ListState::default().with_offset(keep_offset(offset, n, area.height, 2));
     state.select(Some(selected.min(n.saturating_sub(1))));
     frame.render_stateful_widget(list, area, &mut state);
     // Read the offset back *after* rendering: ratatui picks it while drawing,
@@ -4638,7 +4840,7 @@ pub(crate) mod tests {
 
     /// Render and flatten the frame to plain text, for asserting specific
     /// content survived column truncation.
-    pub(super) fn render_to_text(app: &App, width: u16, height: u16) -> String {
+    pub(crate) fn render_to_text(app: &App, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|f| draw(f, app)).unwrap();
         terminal
@@ -4771,6 +4973,21 @@ pub(crate) mod tests {
         assert_eq!(truncate("", 3), "   ");
         assert_eq!(truncate("abcdef", 3), "ab…");
         assert_eq!(truncate("anything", 0), "");
+    }
+
+    #[test]
+    fn a_popup_border_is_not_covered_by_a_wide_character() {
+        let mut terminal = Terminal::new(TestBackend::new(12, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(Paragraph::new("ああああああ"), frame.area());
+                clear_popup(frame, Rect::new(3, 0, 5, 1));
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[(0, 0)].symbol(), "あ");
+        assert_eq!(buf[(2, 0)].symbol(), " ");
+        assert_eq!(buf[(3, 0)].symbol(), " ");
     }
 
     #[test]
@@ -6258,30 +6475,38 @@ mod footer_and_help_tests {
         app
     }
 
-    /// The whole point of wrapping: `q quit` used to fall off the end of the
-    /// one-row footer on any terminal narrower than 154 columns, which is to
-    /// say all of them.
+    /// The bar names a few keys on one row and `?` leads to the rest.
     #[test]
-    fn hints_that_do_not_fit_one_row_wrap_onto_a_second() {
-        let app = home_app();
-        let hints = app.footer_hints();
-        let rows = wrap_hints(&hints, 100, MAX_HINT_ROWS);
-        assert_eq!(rows.len(), 2, "expected a second row at 100 columns");
-        let shown: usize = rows.iter().map(|r| r.len()).sum();
-        assert_eq!(
-            shown,
-            hints.len(),
-            "every hint should be visible at 100 cols"
-        );
-
-        let text = render_to_text(&app, 100, 24);
-        for key in ["o", "q", "s"] {
-            let hint = hints.iter().find(|(k, _)| k == key).unwrap();
-            assert!(
-                text.contains(&hint.1),
-                "hint {key:?} ({}) missing from a 100-column frame",
-                hint.1
-            );
+    fn every_screen_fits_its_hints_on_one_row_and_leads_to_the_help() {
+        let mut app = home_app();
+        for lang in [
+            crate::config::Language::English,
+            crate::config::Language::Japanese,
+        ] {
+            app.set_language_for_test(lang);
+            for screen in [
+                Screen::Home,
+                Screen::Workspace,
+                Screen::Repo,
+                Screen::Diff,
+                Screen::Settings,
+                Screen::GlobalMembers,
+                Screen::RepoFinder,
+                Screen::CommitSearch,
+                Screen::Log,
+            ] {
+                app.screen = screen;
+                for tab in RepoTab::all() {
+                    app.repo_tab = tab;
+                    let hints = app.footer_hints();
+                    assert_eq!(
+                        wrap_hints(&hints, 80, MAX_HINT_ROWS).len(),
+                        1,
+                        "{screen:?}: {hints:?}"
+                    );
+                    assert_eq!(hints.last().unwrap().0, "?", "{screen:?}");
+                }
+            }
         }
     }
 
@@ -6449,25 +6674,6 @@ mod footer_and_help_tests {
                 "{needle:?} missing from the help:\n{text}"
             );
         }
-    }
-
-    /// The footer is the other half of discoverability: a key documented
-    /// only in the help is one nobody finds while working.
-    #[test]
-    fn the_copy_and_custom_command_keys_reach_the_footer() {
-        let mut app = home_app();
-        for screen in [Screen::Home, Screen::Repo, Screen::Diff, Screen::Workspace] {
-            app.screen = screen;
-            assert!(
-                app.footer_hints().iter().any(|(k, _)| k == "y/Y"),
-                "no y hint on {screen:?}"
-            );
-        }
-        app.screen = Screen::Settings;
-        assert!(
-            app.footer_hints().iter().any(|(k, _)| k == "x"),
-            "no x hint on the Settings screen"
-        );
     }
 
     #[test]

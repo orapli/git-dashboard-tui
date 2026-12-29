@@ -304,7 +304,7 @@ fn dropping_a_stash_names_it() {
     let shown = render(&app, 80, 24);
     assert!(shown.contains("stash@{0}: WIP login fix"), "{shown}");
     press(&mut app, KeyCode::Char('n'));
-    assert!(app.confirm_message().is_none());
+    assert!(app.confirm_view().is_none());
 }
 
 /// Text left in the terminal's own foreground is black on our dark surface

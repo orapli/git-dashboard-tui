@@ -19,8 +19,12 @@ pub(crate) fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let path = target.as_path();
     let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), n));
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)
+    let written = fs::write(&tmp, content).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        // A full disk fails every save, and each would leave a file behind.
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

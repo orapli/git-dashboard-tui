@@ -394,7 +394,7 @@ fn only_folders_that_are_really_gone_are_unregistered() {
     let s = Sandbox::new("forget");
     let _config = config::OwnConfigDir::new(s.0.clone());
     let mut app = missing_app(&s);
-    assert!(render(&app, 200, 30).contains("drop missing"));
+    assert!(render(&app, 200, 30).contains("D clean up"));
     press(&mut app, KeyCode::Char('D'));
     let text = render(&app, 100, 30);
     assert!(text.contains("Unregister 2 missing folders?"), "{text}");

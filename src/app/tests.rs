@@ -517,6 +517,7 @@ fn jobs_route_to_the_worker_lane_that_owns_them() {
     // lane that is kept empty so an opened diff starts immediately.
     let diff = Job::LoadDiff {
         seq: 0,
+        newest: Default::default(),
         path: path.clone(),
         base: None,
         target: "HEAD".into(),
