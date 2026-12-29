@@ -12,8 +12,8 @@ pub mod syntax;
 pub mod ui;
 
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyEventKind, MouseEventKind,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event, KeyEventKind, MouseEventKind,
 };
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{cursor, execute};
@@ -93,6 +93,7 @@ fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     // On its own: legacy Windows consoles report it as unsupported.
     let _ = execute!(io::stdout(), EnableBracketedPaste);
+    let _ = execute!(io::stdout(), EnableFocusChange);
     ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))
 }
 
@@ -101,6 +102,7 @@ fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
 fn restore_terminal() {
     let _ = execute!(io::stdout(), DisableMouseCapture);
     let _ = execute!(io::stdout(), DisableBracketedPaste);
+    let _ = execute!(io::stdout(), DisableFocusChange);
     ratatui::restore();
 }
 
@@ -159,7 +161,11 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             if let Err(error) = result {
                 app.error = Some(error);
             }
-            app.after_external_work(&tool.command.cwd);
+            // A program in its own window has only just started; the app looks
+            // again when the terminal regains focus.
+            if tool.wait {
+                app.after_external_work(&tool.command.cwd);
+            }
             continue;
         }
         if let Some(ext) = app.take_external() {
@@ -168,10 +174,11 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             let msg = run_external(&ext, mode == ExternalLaunchMode::Terminal);
             *terminal = init_terminal()?;
             drain_pending_keys();
-            match msg {
-                Ok(s) => app.status = s,
-                Err(e) => app.error = Some(e),
+            if let Err(e) = msg {
+                app.error = Some(e);
             }
+            // Files can be edited from a diff viewer too.
+            app.after_external_work(&ext.cwd);
             continue;
         }
         if let Some(dir) = app.take_terminal() {
@@ -233,6 +240,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     app.handle_key(key);
                 }
+                Event::FocusGained => app.handle_focus_gained(),
                 Event::Paste(text) => app.handle_paste(&text),
                 // Reports already queued when `v` released the mouse must not
                 // move the selection underneath the frozen frame.
@@ -294,6 +302,7 @@ fn leave_tui() {
     let mut out = io::stdout();
     let _ = execute!(out, LeaveAlternateScreen, DisableMouseCapture, cursor::Show);
     let _ = execute!(out, DisableBracketedPaste);
+    let _ = execute!(out, DisableFocusChange);
     let _ = out.flush();
 }
 
@@ -303,7 +312,7 @@ fn drain_pending_keys() {
     }
 }
 
-fn run_external(ext: &app::ExternalDiff, announce: bool) -> Result<String, String> {
+fn run_external(ext: &app::ExternalDiff, announce: bool) -> Result<(), String> {
     let program = resolve_program(&ext.program)?;
     let cmdline = format!(
         "{} {}  (cwd {})",
@@ -312,13 +321,24 @@ fn run_external(ext: &app::ExternalDiff, announce: bool) -> Result<String, Strin
         ext.cwd.display()
     );
     if announce {
-        eprintln!("\n--- git-dashboard-tui: {cmdline}\n");
+        // Branch and file names come from the repository.
+        let shown: String = cmdline.chars().filter(|c| !c.is_control()).collect();
+        eprintln!("\n--- git-dashboard-tui: {shown}\n");
         let _ = io::stderr().flush();
     }
+    run_in_terminal(&program, ext, &cmdline)
+}
 
-    let status = Command::new(&program)
-        .args(&ext.args)
-        .current_dir(&ext.cwd)
+/// Run a program that takes over the terminal. After a failure its output
+/// stays on screen until Enter: redrawing at once would hide the reason.
+fn run_in_terminal(
+    program: &std::path::Path,
+    command: &app::ExternalDiff,
+    cmdline: &str,
+) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(&command.args)
+        .current_dir(&command.cwd)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -326,8 +346,9 @@ fn run_external(ext: &app::ExternalDiff, announce: bool) -> Result<String, Strin
         .map_err(|e| format!("{cmdline}: {e}"))?;
 
     if status.success() {
-        Ok(cmdline)
+        Ok(())
     } else {
+        let cmdline: String = cmdline.chars().filter(|c| !c.is_control()).collect();
         eprintln!("\n{cmdline}\nexited {status}");
         eprint!("Enter で git-dashboard-tui に戻る / press Enter to return: ");
         let _ = io::stderr().flush();
@@ -338,24 +359,12 @@ fn run_external(ext: &app::ExternalDiff, announce: bool) -> Result<String, Strin
 
 fn run_work_tool(tool: &app::WorkTool) -> Result<(), String> {
     let program = resolve_program(&tool.command.program)?;
-    let mut command = Command::new(program);
-    command
-        .args(&tool.command.args)
-        .current_dir(&tool.command.cwd);
     if tool.wait {
-        let status = command
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("{}: {status}", tool.command.program))
-        }
+        run_in_terminal(&program, &tool.command, &tool.command.program)
     } else {
-        let mut child = command
+        let mut child = Command::new(program)
+            .args(&tool.command.args)
+            .current_dir(&tool.command.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -3784,8 +3784,15 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "O",
                     app.tt(
-                        "open shell/editor/lazygit/GitUI menu (Home, Repo, Diff)",
-                        "シェル・エディタ・lazygit・GitUIメニュー（Home・詳細・diff）",
+                        "open shell/editor/diff tool/lazygit/GitUI menu (Home, Repo, Diff)",
+                        "シェル・エディタ・差分ツール・lazygit・GitUIメニュー（Home・詳細・diff）",
+                    ),
+                ),
+                help_row(
+                    "e",
+                    app.tt(
+                        "open the selected file and line in the editor (Repo, Diff)",
+                        "選択中のファイルと行をエディタで開く（詳細・diff）",
                     ),
                 ),
                 help_row(
@@ -3900,8 +3907,8 @@ fn help_sections(app: &App) -> Vec<HelpSection> {
                 help_row(
                     "i",
                     app.tt(
-                        "always open builtin TUI diff",
-                        "常に内蔵の TUI 差分ビューアで開く",
+                        "open in the builtin diff instead of the external tool",
+                        "外部ツールを使わず内蔵の差分表示で開く",
                     ),
                 ),
                 help_row(

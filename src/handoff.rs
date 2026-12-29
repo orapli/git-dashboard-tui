@@ -129,6 +129,110 @@ pub fn expand(template: &str, ctx: &ToolContext) -> Result<(String, Vec<String>)
     Ok((program, args))
 }
 
+/// How an editor is told which file and line to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditorSyntax {
+    /// `code ROOT --goto FILE:LINE`
+    VsCode,
+    /// `zed ROOT FILE:LINE`
+    RootAndFile,
+    /// `idea --line LINE FILE`; the IDE finds the open project by itself.
+    JetBrains,
+    /// `vim +LINE FILE`
+    PlusLine,
+    /// `hx FILE:LINE`
+    FileOnly,
+}
+
+/// Lower-case program name without directories or `.exe`. Splits on both
+/// separators for the reason given at [`is_hunk_program`].
+fn program_stem(program: &str) -> String {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = name.to_ascii_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_string()
+}
+
+fn editor_syntax(program: &str) -> Option<EditorSyntax> {
+    let name = program_stem(program);
+    Some(match name.as_str() {
+        "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => {
+            EditorSyntax::VsCode
+        }
+        "zed" | "zeditor" | "subl" => EditorSyntax::RootAndFile,
+        "vi" | "vim" | "nvim" | "gvim" | "mvim" | "nano" | "micro" | "kak" | "emacs" => {
+            EditorSyntax::PlusLine
+        }
+        "hx" | "helix" => EditorSyntax::FileOnly,
+        _ => match name.strip_suffix("64").unwrap_or(&name) {
+            "idea" | "pycharm" | "webstorm" | "phpstorm" | "rubymine" | "goland" | "clion"
+            | "rustrover" | "rider" | "studio" => EditorSyntax::JetBrains,
+            _ => return None,
+        },
+    })
+}
+
+/// Whether `program` is an editor that draws in the terminal. Started like a
+/// GUI program it would run unseen with no input, so it always gets the
+/// terminal.
+pub fn is_terminal_editor(program: &str) -> bool {
+    matches!(
+        program_stem(program).as_str(),
+        "vi" | "vim" | "nvim" | "nano" | "micro" | "kak" | "hx" | "helix"
+    )
+}
+
+/// As [`expand`], for the editor command: a known editor whose template asks
+/// for the repository only (no placeholder, or a final `{path}`) is pointed at the file and line in `ctx`.
+///
+/// One template cannot otherwise serve both a repository row, which has no
+/// file, and a diff: `{file}` is refused in the first and its absence opens
+/// only the folder in the second.
+pub fn expand_editor(
+    template: &str,
+    ctx: &ToolContext,
+) -> Result<(String, Vec<String>), TemplateError> {
+    let names_only_root = shell_words::split(template).is_ok_and(|mut words| {
+        words.pop_if(|w| w == "{path}");
+        !words
+            .iter()
+            .any(|w| PLACEHOLDERS.iter().any(|p| w.contains(p)))
+    });
+    let (program, mut args) = expand(template, ctx)?;
+    let (Some(file), Some(syntax), true) = (&ctx.file, editor_syntax(&program), names_only_root)
+    else {
+        return Ok((program, args));
+    };
+    let file = checked_value("{file}", &file.to_string_lossy(), false)?;
+    let at_line = match ctx.line {
+        Some(line) => format!("{file}:{line}"),
+        None => file.clone(),
+    };
+    // The repository root is last, from the template or from `expand`.
+    let root = args.pop();
+    match syntax {
+        EditorSyntax::VsCode => {
+            args.extend(root);
+            args.extend(["--goto".to_string(), at_line]);
+        }
+        EditorSyntax::RootAndFile => {
+            args.extend(root);
+            args.push(at_line);
+        }
+        EditorSyntax::JetBrains => {
+            if let Some(line) = ctx.line {
+                args.extend(["--line".to_string(), line.to_string()]);
+            }
+            args.push(file);
+        }
+        EditorSyntax::PlusLine => {
+            args.extend(ctx.line.map(|line| format!("+{line}")));
+            args.push(file);
+        }
+        EditorSyntax::FileOnly => args.push(at_line),
+    }
+    Ok((program, args))
+}
+
 /// Substitute every known placeholder in one argument.
 ///
 /// Unknown `{...}` text is left alone: a template may legitimately contain
@@ -238,6 +342,36 @@ pub struct ToolEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_editors_are_pointed_at_the_file_and_line() {
+        let ctx = ToolContext {
+            repo: "/r".into(),
+            file: Some("/r/a b.rs".into()),
+            line: Some(42),
+            ..ToolContext::default()
+        };
+        for (command, args) in [
+            (
+                "code --wait",
+                vec!["--wait", "/r", "--goto", "/r/a b.rs:42"],
+            ),
+            ("zed", vec!["/r", "/r/a b.rs:42"]),
+            ("idea64.exe", vec!["--line", "42", "/r/a b.rs"]),
+            ("/usr/bin/nvim", vec!["+42", "/r/a b.rs"]),
+            ("hx", vec!["/r/a b.rs:42"]),
+            ("code '{path}'", vec!["/r", "--goto", "/r/a b.rs:42"]),
+            // Not known, or told exactly what to open: as before.
+            ("my-editor", vec!["/r"]),
+            ("code {path}/README.md", vec!["/r/README.md"]),
+        ] {
+            assert_eq!(expand_editor(command, &ctx).unwrap().1, args, "{command}");
+        }
+        let root = ToolContext::for_repo("/r");
+        assert_eq!(expand_editor("code", &root).unwrap().1, vec!["/r"]);
+        let no_line = ToolContext { line: None, ..ctx };
+        assert_eq!(expand_editor("vim", &no_line).unwrap().1, vec!["/r/a b.rs"]);
+    }
 
     #[test]
     fn hunk_program_detection_accepts_bare_and_absolute_paths() {

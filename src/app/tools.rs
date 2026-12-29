@@ -1,3 +1,4 @@
+use super::external::WORKING_TREE;
 use super::*;
 use crate::clipboard;
 use crate::config::CustomCommand;
@@ -5,10 +6,6 @@ use crate::handoff::{
     self, EditStage, MAX_CUSTOM_COMMANDS, PLACEHOLDERS, TemplateError, ToolContext, ToolEditor,
 };
 use std::path::Path;
-
-/// Sentinel `DiffView::target` uses for "the working tree", written by
-/// `activate_repo_item`. It is not a revision, so `{hash}` must not offer it.
-const WORKING_TREE: &str = "WORKING_TREE";
 
 /// Build an `ExternalDiff` from a command template and the context the user
 /// is looking at. The program name is returned unresolved — `resolve_program`
@@ -50,6 +47,21 @@ pub(super) fn current_diff_line(diff: &DiffView) -> Option<usize> {
         .find_map(|l| l.new_no.or(l.old_no))
 }
 
+/// `src/main.rs:42`, or the repository's folder name without a file.
+fn editor_place(ctx: &ToolContext) -> String {
+    let Some(file) = &ctx.file else {
+        return ctx.repo.file_name().map_or_else(
+            || ctx.repo.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+    };
+    let file = file.strip_prefix(&ctx.repo).unwrap_or(file).display();
+    match ctx.line {
+        Some(line) => format!("{file}:{line}"),
+        None => file.to_string(),
+    }
+}
+
 impl App {
     pub fn take_work_tool(&mut self) -> Option<WorkTool> {
         self.pending_work_tool.take()
@@ -88,6 +100,16 @@ impl App {
             .repo_index
             .filter(|&i| self.repos.get(i).is_some_and(|r| r.path == path));
         let Some(current) = current else {
+            if self.screen == Screen::Repo
+                && let Some(worktree) = self
+                    .repo_data
+                    .iter()
+                    .flat_map(|d| &d.worktrees)
+                    .find(|w| Path::new(&w.path) == path)
+            {
+                ctx.branch.clone_from(&worktree.branch);
+                return ctx;
+            }
             ctx.branch = self
                 .repos
                 .iter()
@@ -207,7 +229,7 @@ impl App {
 
     /// `false` (with the error already set) when local tools cannot run
     /// against this path at all.
-    fn local_tool_ready(&mut self, path: &Path) -> bool {
+    pub(super) fn local_tool_ready(&mut self, path: &Path) -> bool {
         if git::parse_ssh_repo(path).is_some() || !path.is_dir() {
             self.error = Some(self.tt(
                 "Local tools require an existing local directory",
@@ -225,8 +247,59 @@ impl App {
         if !self.local_tool_ready(path) {
             return;
         }
-        let ctx = self.tool_context(path);
-        let built = build_command(template, &ctx).map_err(|e| self.template_error_message(&e));
+        let built = build_command(template, &self.tool_context(path));
+        self.queue_work_tool(path, built, wait);
+    }
+
+    /// Open the configured editor on what is being looked at.
+    pub(super) fn launch_editor(&mut self, path: &Path) {
+        if !self.local_tool_ready(path) {
+            return;
+        }
+        let template = self.prefs.editor_command.clone();
+        let ctx = self.editor_context(path);
+        let built = handoff::expand_editor(&template, &ctx).map(|(program, args)| ExternalDiff {
+            program,
+            args,
+            cwd: path.to_path_buf(),
+        });
+        let wait = self.editor_waits();
+        let place = editor_place(&ctx);
+        if self.queue_work_tool(path, built, wait) && !wait {
+            // The window may come up behind this one; say what happened.
+            let program = template_program(&template).unwrap_or_default();
+            self.post_status(match self.lang() {
+                crate::config::Language::English => format!("Opened {place} in {program}"),
+                crate::config::Language::Japanese => format!("{program} で {place} を開きました"),
+            });
+        }
+    }
+
+    /// A deleted file is dropped: an editor would offer to create it.
+    fn editor_context(&self, path: &Path) -> ToolContext {
+        let mut ctx = self.tool_context(path);
+        if ctx.file.as_ref().is_some_and(|f| !f.is_file()) {
+            ctx.file = None;
+            ctx.line = None;
+        }
+        ctx
+    }
+
+    fn editor_waits(&self) -> bool {
+        self.prefs.editor_wait
+            || template_program(&self.prefs.editor_command)
+                .is_some_and(|p| handoff::is_terminal_editor(&p))
+    }
+
+    /// Vet the program and queue the command. `false`, with the error set,
+    /// when nothing was queued.
+    fn queue_work_tool(
+        &mut self,
+        path: &Path,
+        built: Result<ExternalDiff, TemplateError>,
+        wait: bool,
+    ) -> bool {
+        let built = built.map_err(|e| self.template_error_message(&e));
         match built.and_then(|mut c| {
             c.program = crate::resolve_program(&c.program)?
                 .to_string_lossy()
@@ -236,8 +309,42 @@ impl App {
             Ok(command) => {
                 self.pending_work_tool = Some(WorkTool { command, wait });
                 self.tool_menu = None;
+                if !wait {
+                    self.note_window_tool(path.to_path_buf());
+                }
+                true
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// The lazygit panel matching the current view, as its start argument.
+    pub(super) fn lazygit_panel(&self, path: &Path) -> Option<&'static str> {
+        let open_here = self
+            .repo_index
+            .and_then(|i| self.repos.get(i))
+            .is_some_and(|r| r.path == path);
+        match (open_here, self.screen) {
+            (true, Screen::Repo) => match self.repo_tab {
+                RepoTab::Status => Some("status"),
+                RepoTab::Commits => Some("log"),
+                RepoTab::Branches => Some("branch"),
+                RepoTab::Stash => Some("stash"),
+                _ => None,
+            },
+            (true, Screen::Diff) => self.diff.as_ref().map(|d| {
+                if d.target == WORKING_TREE {
+                    "status"
+                } else if d.target.starts_with("stash@{") {
+                    "stash"
+                } else {
+                    "log"
+                }
+            }),
+            _ => None,
         }
     }
 
@@ -282,14 +389,23 @@ impl App {
             path.display().to_string(),
             self.tt("t  Shell", "t  シェル"),
             format!(
-                "e  {}: {}{}",
+                "e  {}: {}{}{}",
                 self.tt("Editor", "エディタ"),
                 self.prefs.editor_command,
+                self.editor_destination(path),
                 template_availability(&self.prefs.editor_command)
             ),
-            format!("l  lazygit{}", availability("lazygit")),
-            format!("g  GitUI{}", availability("gitui")),
         ];
+        if let Some(tool) = self.menu_diff_tool() {
+            lines.push(format!(
+                "d  {}: {tool}  → {}{}",
+                self.tt("Diff", "差分"),
+                self.diff_request_label(&self.diff_request(path)),
+                template_availability(&tool)
+            ));
+        }
+        lines.push(format!("l  lazygit{}", availability("lazygit")));
+        lines.push(format!("g  GitUI{}", availability("gitui")));
         for (i, cmd) in self.menu_custom_commands().iter().enumerate() {
             lines.push(format!(
                 "{}  {}: {}{}",
@@ -314,40 +430,37 @@ impl App {
                 }
             });
         }
-        lines.push(self.tt("c  Configure editor command", "c  エディタコマンドを設定"));
+        lines.push(String::new());
+        lines.push(self.tt("y  Copy path", "y  パスをコピー"));
         lines.push(format!(
-            "w  {}: {}",
-            self.tt("Wait for editor", "エディタ終了待機"),
-            if self.prefs.editor_wait {
-                self.tt("on (terminal editor)", "オン（端末内）")
+            "{}   {}: {}   {} ({}/{})",
+            self.tt("c  Set editor", "c  エディタ設定"),
+            self.tt("w  Wait for editor", "w  エディタ終了待機"),
+            if self.editor_waits() {
+                self.tt("on", "オン")
             } else {
-                self.tt("off (GUI)", "オフ（GUI）")
-            }
-        ));
-        lines.push(format!(
-            "x  {} ({}/{})",
-            self.tt("Custom commands", "追加コマンド"),
+                self.tt("off", "オフ")
+            },
+            self.tt("x  Custom commands", "x  追加コマンド"),
             self.prefs.custom_commands.len(),
             MAX_CUSTOM_COMMANDS
         ));
-        lines.push(self.tt(
-            "y  Copy this path to the clipboard",
-            "y  このパスをクリップボードにコピー",
-        ));
-        lines.push(format!(
-            "{} {}",
-            self.tt("Placeholders:", "プレースホルダ:"),
-            PLACEHOLDERS.join(" ")
-        ));
-        lines.push(self.tt(
-            "A placeholder with no value in this view cancels the launch.",
-            "この画面で値のないプレースホルダがあると起動を中止します。",
-        ));
-        lines.push(self.tt(
-            "Install clients on PATH. Esc: close",
-            "クライアントをPATH上に導入してください。Esc: 閉じる",
-        ));
         lines
+    }
+
+    /// `  → src/main.rs:42` when the editor will be pointed at a file.
+    fn editor_destination(&self, path: &Path) -> String {
+        let ctx = self.editor_context(path);
+        let template = &self.prefs.editor_command;
+        // Unchanged by the file means that the editor is not told about it.
+        let root_only = ToolContext::for_repo(path);
+        if ctx.file.is_none()
+            || handoff::expand_editor(template, &ctx).ok()
+                == handoff::expand_editor(template, &root_only).ok()
+        {
+            return String::new();
+        }
+        format!("  → {}", editor_place(&ctx))
     }
 
     pub(super) fn handle_tool_menu(&mut self, key: KeyEvent) {
@@ -365,6 +478,13 @@ impl App {
             KeyCode::Char('w') => {
                 self.prefs.editor_wait = !self.prefs.editor_wait;
                 self.persist_prefs();
+                if self.editor_waits() && !self.prefs.editor_wait {
+                    let message = self.tt(
+                        "An editor inside the terminal is always waited for",
+                        "端末内で動くエディタは常に終了を待ちます",
+                    );
+                    self.post_status(message);
+                }
             }
             KeyCode::Char('x') => {
                 self.tool_menu = None;
@@ -380,33 +500,26 @@ impl App {
                 self.queue_shell(path);
             }
             KeyCode::Char('e') => {
-                let template = self.prefs.editor_command.clone();
-                self.launch_template(&path, &template, self.prefs.editor_wait);
+                self.launch_editor(&path);
             }
+            KeyCode::Char('d') => self.launch_menu_diff(&path),
             KeyCode::Char(c @ ('l' | 'g')) => {
                 if !self.local_tool_ready(&path) {
                     return;
                 }
-                let command = ExternalDiff {
-                    program: if c == 'l' { "lazygit" } else { "gitui" }.into(),
-                    args: vec![],
-                    cwd: path,
+                let (program, panel) = if c == 'l' {
+                    ("lazygit", self.lazygit_panel(&path))
+                } else {
+                    ("gitui", None)
                 };
-                match crate::resolve_program(&command.program) {
-                    Ok(program) => {
-                        self.pending_work_tool = Some(WorkTool {
-                            command: ExternalDiff {
-                                program: program.to_string_lossy().into_owned(),
-                                ..command
-                            },
-                            // Both are full-screen terminal clients: the TUI
-                            // has to stand down while they own the terminal.
-                            wait: true,
-                        });
-                        self.tool_menu = None;
-                    }
-                    Err(e) => self.error = Some(e),
-                }
+                let command = ExternalDiff {
+                    program: program.into(),
+                    args: panel.map(str::to_string).into_iter().collect(),
+                    cwd: path.clone(),
+                };
+                // Both are full-screen terminal clients: the TUI has to stand
+                // down while they own the terminal.
+                self.queue_work_tool(&path, Ok(command), true);
             }
             KeyCode::Char(d @ '1'..='9') => {
                 let idx = d as usize - '1' as usize;
@@ -787,10 +900,22 @@ impl App {
                 matches.then_some(i)
             })
             .collect();
+        // A worktree shares its commits, branches and stashes with the
+        // repository it was opened from.
+        let of_open_repo = self
+            .repo_data
+            .as_ref()
+            .is_some_and(|d| d.worktrees.iter().any(|w| Path::new(&w.path) == path));
+        if let Some(open) = self.repo_index
+            && of_open_repo
+            && !indices.contains(&open)
+        {
+            self.reload_repo_quietly(open);
+        }
         for i in indices {
             self.refresh_home_row(i);
             if self.repo_index == Some(i) {
-                self.reload_repo(i);
+                self.reload_repo_quietly(i);
                 if self.screen == Screen::Diff {
                     self.reload_diff_files();
                 }

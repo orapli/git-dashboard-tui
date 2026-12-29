@@ -1,3 +1,4 @@
+use super::external::DiffRequest;
 use super::types::*;
 use crate::config::{self, Language, Member};
 use crate::git::{
@@ -938,9 +939,10 @@ pub fn save_home_cache(path: &std::path::Path, row: &HomeRow) {
 pub fn resolve_diff_command(
     template: &str,
     repo: &std::path::Path,
-    base: Option<&str>,
-    target: &str,
+    request: &DiffRequest,
 ) -> Result<ExternalDiff, String> {
+    let base = request.base.as_deref();
+    let target = request.target.as_str();
     let t = template.trim();
     if t.is_empty() {
         return Err("diff command is empty".into());
@@ -961,28 +963,45 @@ pub fn resolve_diff_command(
         .ok_or_else(|| "diff command has no program".to_string())?;
     let is_hunk = is_hunk_program(first);
     if is_hunk && !t.contains('{') {
-        let wt = target == "WORKING_TREE";
-        if wt {
-            return Ok(ExternalDiff {
-                program: first.to_string(),
-                args: vec!["diff".into()],
-                cwd: repo.to_path_buf(),
-            });
+        // The subcommand follows from the request, so a configured `diff` or
+        // `show` is dropped; options (`hunk --mode split`) are kept.
+        let mut options = &words[1..];
+        if options.first().is_some_and(|o| o == "diff" || o == "show") {
+            options = &options[1..];
         }
-        if let Some(b) = base {
-            return Ok(ExternalDiff {
-                program: first.to_string(),
-                args: vec!["diff".into(), format!("{b}..{target}")],
-                cwd: repo.to_path_buf(),
-            });
+        // Hunk talks to Jujutsu instead of Git in such a checkout, which has
+        // neither the three-dot range nor pathspec magic. Its `a..b` already
+        // means what `b` changed.
+        let jj = repo.join(".jj").is_dir();
+        let mut args: Vec<String> = if request.is_working_tree() {
+            vec!["diff".into()]
+        } else if let Some(b) = base {
+            // Three dots, as the built-in comparison: what `target` changed
+            // since it left `b`. With two, commits only on `b` show up as
+            // reverted.
+            vec![
+                "diff".into(),
+                format!("{b}{}{target}", if jj { ".." } else { "..." }),
+            ]
+        } else if target.starts_with("stash@{") {
+            vec!["stash".into(), "show".into(), target.to_string()]
+        } else {
+            vec!["show".into(), target.to_string()]
+        };
+        args.extend(options.iter().cloned());
+        if !request.files.is_empty() {
+            args.push("--".into());
+            // Literal: `[id].ts` is a file name here, not a pattern.
+            let magic = if jj { "" } else { ":(literal)" };
+            args.extend(request.files.iter().map(|f| format!("{magic}{f}")));
         }
         return Ok(ExternalDiff {
             program: first.to_string(),
-            args: vec!["show".into(), target.to_string()],
+            args,
             cwd: repo.to_path_buf(),
         });
     }
-    let spec = if target == "WORKING_TREE" {
+    let spec = if request.is_working_tree() {
         String::new()
     } else {
         target.to_string()
@@ -991,6 +1010,15 @@ pub fn resolve_diff_command(
         Some(b) if !spec.is_empty() => format!("{b}..{spec}"),
         _ => spec.clone(),
     };
+    // Relative to the repository, the child's working directory. A name that
+    // starts with a dash would be read as an option.
+    let file = request.files.last().map_or(String::new(), |f| {
+        if f.starts_with('-') {
+            format!("./{f}")
+        } else {
+            f.clone()
+        }
+    });
     let mut parts = words.iter().filter_map(|word| {
         let value = word
             .replace("{path}", &repo.display().to_string())
@@ -998,7 +1026,7 @@ pub fn resolve_diff_command(
             .replace("{range}", &range)
             .replace("{base}", base.unwrap_or(""))
             .replace("{target}", &spec)
-            .replace("{file}", "");
+            .replace("{file}", &file);
         // A placeholder with no value here disappears; a literal "" stays.
         (!value.is_empty() || word.is_empty()).then_some(value)
     });

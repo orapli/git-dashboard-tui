@@ -181,7 +181,7 @@ impl App {
             }
         }
         if self.list_selected == index {
-            self.activate_repo_item();
+            self.activate_repo_item(false);
         } else {
             self.list_selected = index;
             self.after_list_move();
@@ -400,7 +400,7 @@ impl App {
                     return;
                 }
                 if search.selected == idx {
-                    self.jump_to_search_hit();
+                    self.jump_to_search_hit(false);
                 } else {
                     search.selected = idx;
                 }

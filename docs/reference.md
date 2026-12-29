@@ -57,7 +57,7 @@ Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CH
 | `[` / `]` | Cycle repository group filter |
 | `n` | Toggle **needs-attention** filter — a failing CI run on this branch, an unresolved conflict, an interrupted operation, a registration that could not be read, a pull request waiting on your review, or changes requested on this branch’s pull request |
 | `C` | Open the GitHub CI run for the selected repository’s current branch |
-| `O` | Open the shell / editor / lazygit / GitUI menu |
+| `O` | Open the shell / editor / diff tool / lazygit / GitUI menu |
 | `W` | Browse local worktrees across repositories |
 | `S` | **Cross-repo commit message search** |
 | `M` | Open **Global Cross-Repo Team Analytics** |
@@ -75,12 +75,13 @@ Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CH
 | **(any tab)** | `p` / `f` | `git pull` / `git fetch` this repository |
 | | `r` | Reload repository data |
 | | `T` | Open `$SHELL` at repository root |
+| | `e` | Open the selected file in the editor, or the repository where no file is selected |
+| | `i` | As `Enter` in Status, Commits, Tags and Stash, but always in the built-in diff |
 | | `/` | Filter the current tab; the labelled query and shown/total count remain visible |
 | | `Esc` | Clear an active tab filter first; press again to leave the repository |
 | **Status** (`1`) | `Enter` | Open working tree file diff |
 | **Commits** (`2`) | `Space` | Select commit base/target for comparison |
 | | `Enter` | Open commit diff / comparison |
-| | `i` | Force open built-in TUI diff |
 | | `/` | Find in the commit list; the search row stays visible after Enter |
 | | `n` / `N` | Select next / previous match (wraps) |
 | | `PageUp` / `PageDown` | Scroll the selected commit's full message and changed-file list. The mouse wheel does the same while the pointer is over the Commit pane |
@@ -118,6 +119,7 @@ Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CH
 | `f` | Toggle **full-file context** |
 | `b` | Toggle **blame gutter** (short hash + author per line) |
 | `Enter` | Load selected file (Files pane) / jump to hunk (Hunks pane) |
+| `e` | Open this file at this line in the editor |
 | `t` / `T` | Open terminal at repository root |
 | `Esc` | Return to repository view |
 
@@ -145,7 +147,8 @@ Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CH
 | `/` | Start a new search |
 | `author:` / `path:` | Limit to an author or a path — `author:jane path:src/` |
 | `since:` / `until:` | Limit to a date range — `since:2.weeks until:2024-01-01` |
-| `Enter` | Open the selected commit's diff (jumps into its repository) |
+| `Enter` | Open the selected commit's diff (jumps into its repository, or opens the external diff tool) |
+| `i` | Open it in the built-in diff |
 | `Esc` | Back to Home |
 
 Filters are whitespace-separated tokens in the same one-line prompt; every other word is
@@ -214,12 +217,16 @@ carries its own reason in the `[` / `]` inspector.
 | Key | Action |
 |---|---|
 | `t` / `e` / `l` / `g` | Shell / editor / lazygit / GitUI |
+| `d` | Open the change in view in the diff tool (the configured one, or Hunk if installed) |
 | `1` – `6` | Run the matching user-defined command |
 | `c` | Set editor command (default: `code`) |
-| `w` | Wait for editor (default: off; enable for terminal editors) |
+| `w` | Wait for editor (default: off; Vim, Neovim, Helix, nano and similar are always waited for) |
 | `x` | Add, edit or delete user-defined commands |
 | `y` | Copy this path |
 | `Esc` / `q` | Close menu |
+
+The menu shows what the editor and the diff tool will open. lazygit starts on the panel that
+matches the current tab. On the Worktrees tab all of them work in the selected worktree.
 
 See the [manual](manual.html#editor-examples) for command examples and support limits.
 
@@ -414,6 +421,10 @@ command may contain `{path}`, `{range}`, `{base}`, `{target}`, and `{file}` plac
 leave it empty to use the built-in viewer. Programs are resolved from `PATH` or given as
 an absolute path — a relative path is rejected on purpose, since the child process runs
 with its working directory set to the repository being viewed.
+`{file}` is the file selected in Status, relative to the repository, and is dropped elsewhere.
+For the plain command `hunk`, options included, the subcommand is chosen for you: the selected
+file, the commit, the stash, or a comparison from the common ancestor, as in the built-in diff.
+The built-in viewer is used when the tool is not installed and for repositories over SSH.
 The `hunk` / `hunkdiff` terminal UI receives terminal input and output and runs until you
 exit it. Its usual pre-launch command banner is suppressed to reduce transition noise. Hunk
 is recognised from a bare command or an absolute path, including a Windows `.exe` basename;

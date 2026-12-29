@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`!` shows the full results of the last pull, fetch or stash operation**, failures first.
+- **The editor opens the file and line you are looking at.** `e` in repository details and Diff,
+  or `O` `e`, points VS Code, Cursor, Windsurf, Zed, Sublime Text, JetBrains IDEs, Vim, Neovim,
+  Helix, nano and others at it. No placeholder is needed; one that is written still wins.
+- **`d` in the `O` menu opens the change in view in the diff tool**: a commit, a comparison, a
+  stash, or the uncommitted changes, also from Home. Hunk is offered when it is installed, even
+  if no diff tool is configured.
+- The repository is read again when the terminal regains focus after a program was opened in its
+  own window. Inside tmux this needs `focus-events on`.
 - Pasting works in every text field. Without an open field a paste is ignored; its letters
   used to run as commands.
 - `PageUp`/`PageDown`, `Home`/`End` and `Ctrl+U`/`Ctrl+D` work in every list, by the height of the
@@ -27,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Confirmations are laid out as question, targets, effect and whether it can be undone**, with
   Cancel and action buttons. Cancel is selected first; use `←`/`→` and `Enter`, `y`/`n`, or a
   click. Removing a repository is now called unregistering, because no file is deleted.
+- **`Enter` in Status opens the selected file in the external diff tool**, not every changed
+  file. Stashes and Commit Search results open there too, and `i` opens the built-in diff in all
+  of these places. `{file}` in a diff command is now that file; it used to be always empty.
+- lazygit opens on the panel of the current tab: files, branches, commits or stash.
+- On the Worktrees tab `O` works in the selected worktree instead of the repository root.
+- Editors that run inside the terminal get it even when waiting is off. They used to start unseen.
+- The `O` menu shows what each entry will open, and no longer lists the placeholders. They are
+  shown where a custom command is typed.
 - A bulk pull or fetch reports how many succeeded and which failed, instead of only the last
   result.
 - Each repository tab remembers the selected row, and closing a working-tree diff selects the file
@@ -48,6 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   summary, or nothing.
 - The same repository can no longer be pulled twice at once, and repositories cannot be
   unregistered during a pull or fetch, which credited the result to another repository.
+- A comparison opened in Hunk shows the same changes as the built-in one. Commits that exist only
+  on the base side used to appear as reverted.
+- An external diff tool that is not installed, or a repository over SSH, now leads to the built-in
+  diff instead of an error.
+- Options in a Hunk command, such as `hunk --mode split`, are no longer dropped.
+- Leaving the diff tool refreshes the repository, and opening a CI run no longer clears the screen.
+- When a terminal tool fails, its message stays on screen until `Enter`.
 - On Contributors the footer named `t` as the shell key; it is `T`.
 - Double-width characters no longer cover the left border of a popup.
 
