@@ -6,7 +6,11 @@ bilingual Python content; edit its sources, then regenerate the HTML.
 
 | File | Purpose |
 |---|---|
-| `gen_manual.py` | Shared rendering, screen reference and landing page |
+| `gen_manual.py` | Manual rendering and screen reference; writes the four HTML pages |
+| `front_page.py` | Paired English/Japanese front page, shared header and footer, and the documented version (`VERSION`) |
+| `site.css` / `site.js` | Colours, header, footer, theme switch and copy buttons for every page |
+| `index.css` / `manual.css` | Styles of the front page and of the manual |
+| `gen_readme.py` | Takes the README opening picture and the link preview (`img/social.png`) from the front page |
 | `manual_tasks.py` | Paired English/Japanese tasks, release scope, status semantics, editor examples, support matrix and troubleshooting |
 | `reference.md` / `reference.ja.md` | Hand-maintained keyboard and configuration tables |
 | `gen_demo.py` | Synthetic Git repositories with fixed commit timestamps and invented authors |
@@ -37,6 +41,18 @@ Generated OpenWiki content is not traversed or edited; links into it must exist.
 CI runs these checks on main pushes and PRs. The independent MSRV job checks the
 locked dependency graph and all Rust targets with the version declared in
 `Cargo.toml`. When raising MSRV, update its CI job, READMEs, manual and developer guide.
+
+## After changing the front page
+
+The README opens with a picture of the front page. Take it again after editing `front_page.py`,
+`site.css`, `index.css` or recapturing `img/home*.svg`. On Linux, install `fonts-noto-cjk` first.
+
+```bash
+python3 -m venv /tmp/gdt-site-venv
+/tmp/gdt-site-venv/bin/pip install playwright
+/tmp/gdt-site-venv/bin/playwright install chromium
+/tmp/gdt-site-venv/bin/python docs/gen_readme.py
+```
 
 ## Recapture after visible UI changes
 
@@ -71,8 +87,8 @@ all images for a prose-only edit just to change their timestamps.
 ## Visual review and publishing
 
 1. Serve `docs/` locally with `python3 -m http.server 8000 --directory docs`.
-2. Open `http://localhost:8000/`, `http://localhost:8000/manual.html` and
-   `http://localhost:8000/manual.ja.html`. Check navigation, tables, screenshots and
+2. Open `http://localhost:8000/`, `index.ja.html`, `manual.html` and `manual.ja.html` there.
+   Check both themes, navigation, tables, screenshots and
    code blocks at desktop and narrow mobile widths.
 3. When changing tour assets, check the animation and the `prefers-reduced-motion`
    still image. Record the binary commit, OS and verification in the change description.

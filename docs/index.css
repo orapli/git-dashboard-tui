@@ -1,0 +1,55 @@
+/* The front page in both languages; see also site.css. */
+body{font-size:17px;line-height:1.7}
+h1,h2,h3,p,dl,dd{margin:0}
+h1,h2,h3,p,dd{word-break:auto-phrase}
+h1,h2{line-height:1.25;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(26px,3vw,36px)}
+h3{font-size:19px}
+.band{padding:clamp(52px,7vw,96px) 0}
+.band p{max-width:38em;margin-top:14px;color:var(--muted)}
+.wash{background:var(--wash)}
+
+/* the running program at reading size; it leaves the page on the right, on purpose */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:56px;align-items:center;padding-top:20px;padding-bottom:0}
+.hero .text{padding:36px 0 84px}
+h1{font-size:clamp(34px,3.900vw,52px);line-height:1.2}
+.hero .lead{max-width:29em;margin:22px 0 32px;font-size:18px}
+.start{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:460px}
+.hero .screen{align-self:center}
+.hero .screen img{display:block;width:1000px;max-width:none;height:auto;border-radius:10px;box-shadow:0 20px 50px rgba(2,20,15,.4)}
+
+.tour{margin:36px 0 0}
+.tour img{display:block;width:100%;height:auto;border-radius:10px}
+
+.split .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px 64px;align-items:center}
+.crop{overflow:hidden;border-radius:10px;background:var(--term)}
+.crop img{display:block;width:940px;max-width:none;height:auto}
+
+.ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:44px;margin-top:36px}
+.ways p{margin:8px 0 12px;font-size:16px}
+
+.more{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 64px;margin-top:32px}
+.more div{padding:20px 0;border-top:1px solid var(--line)}
+.more dt{font-weight:700}
+.more dd{color:var(--muted)}
+
+.end .wrap{display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:32px;align-items:center}
+.end p{color:var(--field-soft)}
+
+@media (max-width:900px){
+  .hero{grid-template-columns:minmax(0,1fr);gap:0}
+  .hero .text{padding:28px 0 36px}
+  .hero .screen{padding-bottom:44px}
+  .hero .screen img{width:820px}
+  .split .wrap,.end .wrap{grid-template-columns:minmax(0,1fr)}
+  .ways{grid-template-columns:minmax(0,1fr);gap:32px}
+  .more{grid-template-columns:minmax(0,1fr)}
+  .start{max-width:none}
+}
+@media (max-width:760px){
+  body{font-size:16px}
+  .hero .lead{margin:16px 0 24px;font-size:16px}
+  .crop img{width:760px}
+  .tour{overflow-x:auto;margin-inline:-18px}
+  .tour img{width:760px;max-width:none;border-radius:0}
+}

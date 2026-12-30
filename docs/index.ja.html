@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>git-dashboard-tui: 散らばったリポジトリから、次の作業が見つかる</title>
+<meta name="description" content="未コミットの変更、途中のマージ、同期の差、CIの失敗を、ひとつのターミナルで一覧。そこから差分も、いつものツールも開けます。">
+<link rel="canonical" href="https://orapli.github.io/git-dashboard-tui/index.ja.html">
+<link rel="alternate" hreflang="en" href="https://orapli.github.io/git-dashboard-tui/">
+<link rel="alternate" hreflang="ja" href="https://orapli.github.io/git-dashboard-tui/index.ja.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orapli.github.io/git-dashboard-tui/index.ja.html">
+<meta property="og:title" content="git-dashboard-tui: 散らばったリポジトリから、次の作業が見つかる">
+<meta property="og:description" content="未コミットの変更、途中のマージ、同期の差、CIの失敗を、ひとつのターミナルで一覧。そこから差分も、いつものツールも開けます。">
+<meta property="og:image" content="https://orapli.github.io/git-dashboard-tui/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="index.css">
+<script src="site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<div class="field">
+<header class="site wrap">
+<a class="brand" href="index.ja.html"><img src="icon.svg" width="28" height="28" alt="" role="presentation">git-dashboard-tui</a>
+<nav class="links">
+<a href="manual.ja.html">マニュアル</a>
+<a href="https://github.com/orapli/git-dashboard-tui/blob/main/docs/reference.ja.md">キー一覧</a>
+<a href="https://github.com/orapli/git-dashboard-tui">GitHub</a>
+</nav>
+<a href="index.html" hreflang="en" lang="en">English</a>
+<button id="theme" type="button"></button>
+</header>
+<div class="hero wrap">
+<div class="text"><h1>散らばったリポジトリから、次の作業が見つかる</h1><p class="lead">未コミットの変更、途中のマージ、同期の差、CIの失敗を、ひとつのターミナルで一覧。そこから差分も、いつものツールも開けます。</p>
+<div class="start"><div class="command"><code>curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | sh</code></div><a class="button" href="manual.ja.html#first-run">マニュアルを読む</a></div>
+</div>
+<div class="screen"><img src="img/home.ja.svg" width="1216" height="569" alt="ダッシュボード画面。5つのリポジトリのブランチ、同期状態、未コミットの変更が並び、1つはコンフリクトのあるマージの途中"></div>
+</div>
+</div>
+<main id="main">
+<section class="band"><div class="wrap">
+<h2>一覧から変更箇所まで、数回のキー操作で</h2>
+<p>フォルダごとリポジトリを登録し、対応が要るものに絞り、差分を読み、その場所でシェルを開くまでの流れです。</p>
+<div class="tour"><img src="img/quick-tour.ja.svg" width="1018" height="529" loading="lazy" alt="ターミナルでの4つの手順。フォルダの登録、要対応への絞り込み、差分の表示、シェルでの作業"></div>
+</div></section>
+
+<section class="band wash split"><div class="wrap">
+<div>
+<h2>対応が要るものだけを見る</h2>
+<p><kbd>n</kbd> を押すと、コンフリクト、途中のマージやリベース、作業ブランチのCI失敗、自分へのレビュー依頼、読み取れないリポジトリだけが残ります。理由は一覧の下に出ます。</p>
+<p>未コミットの変更や遅れは普段の状態なので、ここには含めません。</p>
+<p><a href="manual.ja.html#freshness">要対応になる条件</a></p>
+</div>
+<div class="crop"><img src="img/home-attention.ja.svg" width="1216" height="569" loading="lazy" alt="1つのリポジトリに絞り込まれた一覧。理由は未解決のコンフリクト1件と、マージの途中"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>作業は、いつものツールで</h2>
+<div class="ways">
+<div><h3>エディタとGitクライアント</h3><p><kbd>O</kbd> で、エディタ、lazygit、GitUIを開きます。自分で登録したコマンドも実行できます。</p><a href="manual.ja.html#work-tools">ツールを設定する</a></div>
+<div><h3>シェル</h3><p><kbd>t</kbd> で、選んだリポジトリのシェルを開きます。<code>exit</code> で元の画面に戻ります。</p><a href="manual.ja.html#tasks">目的別の操作手順</a></div>
+<div><h3>Worktree</h3><p><kbd>W</kbd> で、すべてのローカルリポジトリのWorktreeを一覧します。メモとお気に入りも付けられます。</p><a href="manual.ja.html#worktree-workspace">Worktreeの一覧</a></div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>全リポジトリをまとめて調べる</h2>
+<dl class="more">
+<div><dt>コミットを探す</dt><dd><kbd>S</kbd> で全リポジトリのメッセージを検索します。作者、パス、日付でも絞れます。<a href="manual.ja.html#cross-repo">コミット検索</a></dd></div>
+<div><dt>誰がどこで作業しているか</dt><dd><kbd>M</kbd> で、選んだ期間のコミット数を人とリポジトリごとに数えます。<a href="manual.ja.html#cross-repo">メンバー分析</a></dd></div>
+<div><dt>変更を読む</dt><dd>hunk単位の差分、blame、ブランチの比較、stashを、ターミナルの中で確認できます。<a href="manual.ja.html#diff">差分を読む</a></dd></div>
+<div><dt>スクリプトで使う</dt><dd><code>git-dashboard-tui --json</code> で全リポジトリの状態を出力します。ネットワークには接続しません。<a href="manual.ja.html#command-line">コマンドライン</a></dd></div>
+</dl>
+</div></section>
+
+<section class="band wash"><div class="wrap">
+<h2>見るだけでは、リポジトリは変わらない</h2>
+<dl class="more">
+<div><dt>書き込みは、キーを押したときだけ</dt><dd>pull、fetch、stashの適用と削除は、そのキーを押したときに実行します。ステージング、コミット、pushは普段のツールで行います。</dd></div>
+<div><dt>他人のコードでも安心して開ける</dt><dd>読み取り中は、コマンドの実行につながるリポジトリ側の設定を無効にします。表示する文字からはエスケープシーケンスを取り除きます。<a href="manual.ja.html#trust">仕組み</a></dd></div>
+</dl>
+</div></section>
+<section class="band field end"><div class="wrap">
+<div><h2>自分のリポジトリで試す</h2><p>LinuxとmacOSに対応。インストーラはSHA-256を照合し、sudoを使いません。<a href="manual.ja.html#install">Windowsなど、ほかの導入方法</a></p></div>
+<div class="start"><div class="command"><code>curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | sh</code></div><a class="button" href="manual.ja.html#first-run">マニュアルを読む</a></div>
+</div></section>
+</main>
+<footer class="site-foot"><div class="wrap">
+<p>MITライセンス。利用状況の送信はありません。このサイトはv0.7.0の説明です。画面は実行中のプログラムから取得しています。</p>
+<a href="https://github.com/orapli/git-dashboard-tui">GitHub</a>
+<a href="https://github.com/orapli/git-dashboard-tui/releases">Releases</a>
+<a href="https://github.com/orapli/git-dashboard-tui/blob/main/CHANGELOG.md">変更履歴</a>
+</div></footer>
+</body></html>

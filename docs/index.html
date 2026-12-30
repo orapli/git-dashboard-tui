@@ -3,130 +3,96 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>git-dashboard-tui</title>
-<meta name="description" content="Install, run and drive git-dashboard-tui: the dashboard, the repository tabs, the diff viewer, cross-repository search, settings and keybindings.">
-<meta property="og:title" content="git-dashboard-tui">
-<meta property="og:description" content="Install, run and drive git-dashboard-tui: the dashboard, the repository tabs, the diff viewer, cross-repository search, settings and keybindings.">
-<meta property="og:image" content="https://orapli.github.io/git-dashboard-tui/img/home.svg">
-<style>
-:root{
-  --bg:#ffffff; --page:#f7f8fb; --ink:#1b2430; --muted:#5a6779; --faint:#8b98a9;
-  --line:#e2e7ef; --accent:#5b6ee1; --accent-soft:#eef0fd; --accent-line:#c9d0f7;
-  --code-bg:#f2f4f9; --pre-bg:#1e1e2e; --pre-fg:#cdd6f4;
-  --green:#2f8a4f; --red:#c0453f; --yellow:#9a6b00; --blue:#3d63c9;
-  --shadow:0 6px 24px rgba(30,45,90,.07);
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;
-  --sans:-apple-system,BlinkMacSystemFont,'Hiragino Kaku Gothic ProN','Yu Gothic',
-         Meiryo,'Segoe UI',system-ui,sans-serif;
-}
-@media (prefers-color-scheme: dark){
-  :root{
-    --bg:#11131b; --page:#0d0f16; --ink:#dfe5ee; --muted:#95a1b3; --faint:#67748a;
-    --line:#232839; --accent:#8b9cf5; --accent-soft:#1b1f33; --accent-line:#2f3654;
-    --code-bg:#191d2a; --pre-bg:#181825; --pre-fg:#cdd6f4;
-    --green:#7fd39a; --red:#f0888a; --yellow:#e6c07b; --blue:#8ab0f0;
-    --shadow:0 6px 24px rgba(0,0,0,.4);
-  }
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--page);color:var(--ink);font-family:var(--sans);
-     line-height:1.75;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1120px;margin:0 auto;padding:0 24px 96px}
-header.top{background:var(--bg);border-bottom:1px solid var(--line);padding:40px 0 30px;
-           margin-bottom:34px}
-header.top .wrap{padding-bottom:0}
-h1{margin:0 0 6px;font-size:2rem;letter-spacing:-.02em}
-h1 .dim{color:var(--faint);font-weight:400}
-.tagline{margin:0;color:var(--muted);font-size:1.05rem}
-.langbar{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.langbar a{font-size:.85rem;padding:5px 12px;border:1px solid var(--line);border-radius:999px;
-           color:var(--muted);text-decoration:none;background:var(--bg)}
-.langbar a:hover{border-color:var(--accent-line);color:var(--accent)}
-.langbar a.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);
-              font-weight:600}
-nav.toc{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:16px 20px;
-        margin-bottom:38px;box-shadow:var(--shadow)}
-nav.toc ol{margin:0;padding-left:20px;columns:2;column-gap:34px}
-nav.toc li{margin:3px 0}
-nav.toc a{color:var(--muted);text-decoration:none}
-nav.toc a:hover{color:var(--accent)}
-section{background:var(--bg);border:1px solid var(--line);border-radius:14px;
-        padding:26px 30px 30px;margin-bottom:26px;box-shadow:var(--shadow)}
-h2{margin:0 0 14px;font-size:1.4rem;letter-spacing:-.01em;scroll-margin-top:20px}
-h2 a{color:var(--faint);text-decoration:none;font-weight:400;font-size:.8em;margin-left:8px;
-     opacity:0;transition:opacity .15s}
-h2:hover a{opacity:1}
-p{margin:0 0 14px}
-figure{margin:22px 0 8px}
-figure img{width:100%;height:auto;display:block;border-radius:10px;
-           border:1px solid var(--line);background:var(--pre-bg)}
-figcaption{margin-top:10px;color:var(--muted);font-size:.9rem;line-height:1.65}
-table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:.93rem}
-th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--faint);font-weight:600;font-size:.8rem;text-transform:uppercase;
-   letter-spacing:.04em}
-tbody tr:last-child td{border-bottom:none}
-td.k{white-space:nowrap;width:1%}
-td.term{width:26%;font-weight:600}
-th,td{overflow-wrap:anywhere}
-code,kbd{font-family:var(--mono);font-size:.88em}
-code{background:var(--code-bg);padding:1px 5px;border-radius:4px}
-kbd{background:var(--code-bg);border:1px solid var(--line);border-bottom-width:2px;
-    padding:1px 6px;border-radius:5px;white-space:nowrap}
-pre{background:var(--pre-bg);color:var(--pre-fg);padding:16px 18px;border-radius:10px;
-    overflow-x:auto;font-family:var(--mono);font-size:.88rem;line-height:1.6}
-pre code{background:none;padding:0}
-.aside{border-left:3px solid var(--accent-line);background:var(--accent-soft);
-       padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:.94rem}
-.aside.warn{border-left-color:var(--red);background:color-mix(in srgb,var(--red) 8%,transparent)}
-b.red{color:var(--red)} b.green{color:var(--green)}
-b.yellow{color:var(--yellow)} b.blue{color:var(--blue)}
-footer{color:var(--faint);font-size:.85rem;text-align:center;padding-top:10px}
-footer a{color:var(--muted)}
-@media (max-width:720px){
-  nav.toc ol{columns:1}
-  section{padding:20px 18px 24px}
-  .wrap{padding:0 14px 60px}
-}
-
-.hero{padding:56px 0 34px;text-align:center}
-.hero h1{font-size:2.6rem;margin-bottom:10px}
-.hero p.tagline{font-size:1.15rem;max-width:640px;margin:0 auto 26px}
-.cta{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:12px}
-.cta a{padding:10px 20px;border-radius:9px;text-decoration:none;font-weight:600;
-       border:1px solid var(--line);color:var(--ink);background:var(--bg)}
-.cta a.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.cta a:hover{border-color:var(--accent-line)}
-.shotwrap{margin:34px auto 0;max-width:1000px}
-.shotwrap img{width:100%;border-radius:12px;border:1px solid var(--line);box-shadow:var(--shadow)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:8px}
-.grid .card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:18px 20px;
-            box-shadow:var(--shadow)}
-.grid .card h3{margin:0 0 6px;font-size:1.03rem}
-.grid .card p{margin:0;color:var(--muted);font-size:.93rem}
-</style>
+<title>git-dashboard-tui: find your next task across repositories</title>
+<meta name="description" content="Uncommitted changes, unfinished merges, sync differences and failing CI from all your checkouts, in one terminal. Open the diff, or the tool you already use.">
+<link rel="canonical" href="https://orapli.github.io/git-dashboard-tui/">
+<link rel="alternate" hreflang="en" href="https://orapli.github.io/git-dashboard-tui/">
+<link rel="alternate" hreflang="ja" href="https://orapli.github.io/git-dashboard-tui/index.ja.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orapli.github.io/git-dashboard-tui/">
+<meta property="og:title" content="git-dashboard-tui: find your next task across repositories">
+<meta property="og:description" content="Uncommitted changes, unfinished merges, sync differences and failing CI from all your checkouts, in one terminal. Open the diff, or the tool you already use.">
+<meta property="og:image" content="https://orapli.github.io/git-dashboard-tui/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="index.css">
+<script src="site.js"></script>
 </head>
 <body>
-<div class="wrap">
-<div class="hero">
-<h1>git-dashboard-tui</h1>
-<p class="tagline">Find your next task across repositories, from one terminal.<br><span style="color:var(--faint)">散らばったリポジトリから、次に取りかかる場所が見える。</span></p>
-<div class="cta">
-<a class="primary" href="manual.html">User Manual</a>
-<a href="manual.ja.html">日本語マニュアル</a>
+<a class="skip" href="#main">Skip to main content</a>
+<div class="field">
+<header class="site wrap">
+<a class="brand" href="index.html"><img src="icon.svg" width="28" height="28" alt="" role="presentation">git-dashboard-tui</a>
+<nav class="links">
+<a href="manual.html">Manual</a>
+<a href="https://github.com/orapli/git-dashboard-tui/blob/main/docs/reference.md">Keys</a>
 <a href="https://github.com/orapli/git-dashboard-tui">GitHub</a>
+</nav>
+<a href="index.ja.html" hreflang="ja" lang="ja">日本語</a>
+<button id="theme" type="button"></button>
+</header>
+<div class="hero wrap">
+<div class="text"><h1>Find your next task across repositories</h1><p class="lead">Uncommitted changes, unfinished merges, sync differences and failing CI from all your checkouts, in one terminal. Open the diff, or the tool you already use.</p>
+<div class="start"><div class="command"><code>curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | sh</code></div><a class="button" href="manual.html#first-run">Read the manual</a></div>
 </div>
-<div class="shotwrap"><img src="img/home.svg" alt="The dashboard, listing five repositories with their branch, sync state, uncommitted changes and last commit"></div>
+<div class="screen"><img src="img/home.svg" width="1216" height="569" alt="The dashboard: five repositories with their branch, sync state and uncommitted changes. One was left in the middle of a merge with a conflict"></div>
 </div>
-<section><h2>Install</h2>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | sh</code></pre>
-<p style="color:var(--muted);font-size:.93rem">Linux (x86_64, ARM64), macOS (Apple Silicon, Intel) and Windows (x64). Verifies the published SHA-256 and never uses sudo. The shell installer supports Linux/macOS; Windows uses the release ZIP.</p><p>This site documents v0.7.0; the installer downloads the latest release. / このサイトはv0.7.0、インストーラは最新リリースを対象とします。 <a href='manual.html#versions'>Version details</a> · <a href='manual.ja.html#versions'>バージョンの説明</a></p></section>
-<section><h2>What it is</h2>
-<div class="grid">
-<div class="card"><h3>See every repository at once</h3><p>Branch, ahead/behind, uncommitted changes, open PRs and CI, for as many checkouts as you have registered.</p></div>
-<div class="card"><h3>Read-only about your history</h3><p>It fetches and pulls. It never stages, commits, branches, checks out or pushes — so it is safe to leave open.</p></div>
-<div class="card"><h3>Careful with repositories you did not write</h3><p>Config keys that can execute commands are neutralised on every git call, and escape sequences are stripped from repository content before it reaches your terminal.</p></div>
-<div class="card"><h3>Bilingual, themed, mouse-aware</h3><p>English and Japanese throughout, Catppuccin Mocha and Latte, and click to sort, select and compare.</p></div>
+</div>
+<main id="main">
+<section class="band"><div class="wrap">
+<h2>From the list to the change in a few keys</h2>
+<p>Import a folder of repositories, narrow the list to what needs you, read the diff, and drop into a shell in the right place.</p>
+<div class="tour"><img src="img/quick-tour.svg" width="1018" height="529" loading="lazy" alt="Four steps in the terminal: import a folder, filter to what needs attention, open the diff, work in a shell"></div>
 </div></section>
-<footer><p>Screenshots are captured from the running program by <code>docs/gen_shots.py</code> against the demo workspace built by <code>docs/gen_demo.py</code>. They record the captured build, not a live view; timestamps and environment can change on regeneration.</p></footer>
-</div></body></html>
+
+<section class="band wash split"><div class="wrap">
+<div>
+<h2>See only what needs a response</h2>
+<p>Press <kbd>n</kbd>. What stays is a conflict, an unfinished merge or rebase, failing CI on your branch, a review someone asked you for, or a repository that can’t be read. The reason is written below the list.</p>
+<p>Uncommitted work and being behind are normal, so they don’t count.</p>
+<p><a href="manual.html#freshness">What counts as attention</a></p>
+</div>
+<div class="crop"><img src="img/home-attention.svg" width="1216" height="569" loading="lazy" alt="The list narrowed to one repository, with the reason: one unresolved conflict, merge in progress"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Keep working in the tools you have</h2>
+<div class="ways">
+<div><h3>Editor and Git client</h3><p><kbd>O</kbd> opens the repository in your editor, lazygit or GitUI, or runs a command of your own.</p><a href="manual.html#work-tools">Set up your tools</a></div>
+<div><h3>Shell</h3><p><kbd>t</kbd> starts a shell in the selected repository. <code>exit</code> brings you back to the same place.</p><a href="manual.html#tasks">Task walkthroughs</a></div>
+<div><h3>Worktrees</h3><p><kbd>W</kbd> lists the worktrees of every local repository, with your notes and favorites.</p><a href="manual.html#worktree-workspace">Worktrees across repositories</a></div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Ask all repositories at once</h2>
+<dl class="more">
+<div><dt>Find a commit</dt><dd><kbd>S</kbd> searches the messages in every repository, by author, path and date too. <a href="manual.html#cross-repo">Commit search</a></dd></div>
+<div><dt>Who works where</dt><dd><kbd>M</kbd> counts commits by person and repository, for the period you choose. <a href="manual.html#cross-repo">Contributors</a></dd></div>
+<div><dt>Read a change</dt><dd>Diffs by hunk, blame, branch comparison and stashes, without leaving the terminal. <a href="manual.html#diff">Reading a diff</a></dd></div>
+<div><dt>Use it in a script</dt><dd><code>git-dashboard-tui --json</code> prints the status of every repository and makes no network calls. <a href="manual.html#command-line">Command line</a></dd></div>
+</dl>
+</div></section>
+
+<section class="band wash"><div class="wrap">
+<h2>Looking never changes a repository</h2>
+<dl class="more">
+<div><dt>You decide when Git writes</dt><dd>Pull, fetch, stash apply and stash drop run when you press their key. Staging, commits and pushes stay in your own tools.</dd></div>
+<div><dt>Safe with code you didn’t write</dt><dd>Repository settings that could run a command are switched off while it reads, and escape sequences are removed before text reaches your terminal. <a href="manual.html#trust">How it works</a></dd></div>
+</dl>
+</div></section>
+<section class="band field end"><div class="wrap">
+<div><h2>See your own repositories</h2><p>Linux and macOS. The installer checks the SHA-256 and never uses sudo. <a href="manual.html#install">Windows and other ways to install</a></p></div>
+<div class="start"><div class="command"><code>curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | sh</code></div><a class="button" href="manual.html#first-run">Read the manual</a></div>
+</div></section>
+</main>
+<footer class="site-foot"><div class="wrap">
+<p>MIT license. No telemetry. This site describes v0.7.0; screenshots are captured from the running program.</p>
+<a href="https://github.com/orapli/git-dashboard-tui">GitHub</a>
+<a href="https://github.com/orapli/git-dashboard-tui/releases">Releases</a>
+<a href="https://github.com/orapli/git-dashboard-tui/blob/main/CHANGELOG.md">Changelog</a>
+</div></footer>
+</body></html>

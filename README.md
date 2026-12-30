@@ -1,93 +1,108 @@
-# git-dashboard-tui
+<p><a href="https://orapli.github.io/git-dashboard-tui/index.html"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme-hero-dark.png">
+  <img src="docs/img/readme-hero.png" alt="git-dashboard-tui: find your next task across repositories. The terminal lists five repositories, one of them left in a merge with a conflict" width="100%">
+</picture></a></p>
 
-**Find your next task across repositories, from one terminal.**
+<div align="center">
 
-[日本語](README.ja.md) · [User manual](https://orapli.github.io/git-dashboard-tui/manual.html) · [Keyboard and configuration reference](docs/reference.md)
+[Website](https://orapli.github.io/git-dashboard-tui/index.html) · [User manual](https://orapli.github.io/git-dashboard-tui/manual.html) · [Keys and configuration](docs/reference.md) · [日本語](README.ja.md)
 
-See uncommitted changes, sync differences and failing CI together, inspect a diff,
-and open your usual work tools. Includes cross-repository commit search,
-contributor analysis and a Worktree workspace.
+[![CI](https://github.com/orapli/git-dashboard-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/orapli/git-dashboard-tui/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/orapli/git-dashboard-tui?color=0b6b57)](https://github.com/orapli/git-dashboard-tui/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-0b6b57)](LICENSE)
 
-v0.7.0 adds a table of commit counts by person and repository (`M`, then `x`), typed periods
-such as `2026-10-01..2026-12-31` (`W`), and a clean-up for registrations whose folder is gone
-(`D`). It includes v0.6.0's copy menu (`Y`) and borderless text selection (`v`).
+</div>
 
-![Import → attention → diff → shell walkthrough](docs/img/quick-tour.svg)
+See uncommitted changes, unfinished merges, sync differences and failing CI from all your checkouts in one
+terminal. Then open the diff, or the tool you already use.
 
-This README and the published manual describe **v0.7.0**. The installer downloads the latest release.
-This includes first-run guidance, Home freshness context, the `O` tool menu, the `W` Worktree workspace,
-untracked-file diffs and cancellable background discovery. See the [changelog](CHANGELOG.md).
+![Import a folder, filter to what needs attention, open the diff, work in a shell](docs/img/quick-tour.svg)
 
-## Installation
-
-### One-line install (Linux & macOS)
+## Quick start
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | sh
+git-dashboard-tui
 ```
 
-Detects your platform, downloads the matching binary, verifies its SHA-256 checksum
-against the one published with the release, and installs to `~/.local/bin` (or
-`/usr/local/bin` if that is already writable and on your `PATH`). It never uses `sudo`.
+This works on Linux and macOS. For Windows, see [Installation](#installation).
+
+1. Press `A` and enter the folder that holds your repositories. Select with `Space`, register with `Enter`.
+2. Press `n` to see only what needs attention.
+3. Press `Enter` for the details, and `Enter` on a changed file for its diff.
+4. Press `O` to open your editor, lazygit or GitUI, or `t` for a shell in that repository.
+
+`?` shows the keys of the current screen, `Esc` goes back, and `q` quits.
+
+## What you can do
+
+| You want to | Press |
+|---|---|
+| See conflicts, unfinished merges, failing CI and review requests | `n` |
+| Read a diff by hunk, with blame | `Enter` on a file or commit |
+| Open an editor, lazygit, GitUI or your own command | `O` |
+| Find a commit in every repository, by message, author, path or date | `S` |
+| Count commits by person and repository for a period | `M`, then `x` |
+| Pick up work in a worktree, with notes and favorites | `W` |
+| Pull or fetch every repository in the list | `P` / `F` |
+| Copy the screen, a hunk or a commit hash | `Y` |
+
+For scripts and status lines, `git-dashboard-tui --json` prints the status of every repository without
+[network calls](https://orapli.github.io/git-dashboard-tui/manual.html#command-line). The screens are in English
+and Japanese.
+
+## Looking never changes a repository
+
+- **You decide when Git writes.** Only `pull`, `fetch`, `stash apply` and `stash drop` change a repository, and they
+  run when you press their key. `pull` may merge or rebase, depending on your Git configuration.
+  Staging, commits and pushes stay in your own tools.
+- **It is careful with code you didn't write.** Repository settings that could run a command are switched off while
+  it reads, and escape sequences are removed from the text it shows. See the [security policy](SECURITY.md).
+- **It stays on your machine.** There is no telemetry.
+
+## Is it the right tool?
+
+| You want to | Good fit |
+|---|---|
+| See which of your local repositories needs you, then move to your own tools | **git-dashboard-tui** |
+| Stage, commit, rebase and push in one repository | [lazygit](https://github.com/jesseduffield/lazygit), [GitUI](https://github.com/gitui-org/gitui) |
+| Work through pull requests and issues on GitHub | [gh-dash](https://github.com/dlvhdr/gh-dash) |
+| Run the same command in many repositories | [mani](https://github.com/alajmo/mani), [gita](https://github.com/nosarthur/gita) |
+
+## Installation
+
+The installer in the quick start downloads the latest release for your platform, checks its SHA-256, and puts it in
+`~/.local/bin`, or in `/usr/local/bin` if that is writable and on your `PATH`. It never uses `sudo`.
+You can [read the script](install.sh) first. To choose the folder or the version:
 
 ```bash
-# Install somewhere specific, or pin a version
 curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | INSTALL_DIR=~/bin sh
 curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | VERSION=v0.7.0 sh
 ```
 
-> Piping a script into a shell means trusting it. The script is short and dependency-free —
-> read it first if you prefer: [`install.sh`](install.sh), or
-> `curl -fsSL https://raw.githubusercontent.com/orapli/git-dashboard-tui/main/install.sh | less`
+**Windows (x64):** extract `git-dashboard-tui-x86_64-pc-windows-msvc.zip` from
+[Releases](https://github.com/orapli/git-dashboard-tui/releases/latest) and put the executable on your `PATH`.
+Archives for Linux (x86_64, ARM64) and macOS (Intel, Apple Silicon) are there too.
 
-For Windows x64, extract `git-dashboard-tui-x86_64-pc-windows-msvc.zip` from
-[Releases](https://github.com/orapli/git-dashboard-tui/releases/latest) and place the executable
-on PATH. Linux (x86_64 / ARM64) and macOS (Intel / Apple Silicon) archives are available there too.
-
-To install development main, use **Rust 1.88 or later** and a native build environment:
+**From source**, with Rust 1.88 or later. This builds the development version:
 
 ```bash
 cargo install --git https://github.com/orapli/git-dashboard-tui --branch main --locked
 ```
 
-Required: `git` on PATH. GitHub PR/CI information needs authenticated `gh`;
-SSH registration needs `ssh` with working key authentication.
-See the [support matrix](https://orapli.github.io/git-dashboard-tui/manual.html#platforms).
+You need `git` on your `PATH`. Pull request and CI status also need the [GitHub CLI](https://cli.github.com/), signed
+in. Repositories over SSH need `ssh` with key authentication.
+[Supported platforms](https://orapli.github.io/git-dashboard-tui/manual.html#platforms)
 
-## Quick start
+## More
 
-```bash
-git-dashboard-tui
-```
+- [User manual](https://orapli.github.io/git-dashboard-tui/manual.html): every screen, with pictures
+- [Editor examples](https://orapli.github.io/git-dashboard-tui/manual.html#editor-examples): VS Code, Neovim and others
+- [Troubleshooting](https://orapli.github.io/git-dashboard-tui/manual.html#troubleshooting): sign-in, refresh and launch problems
+- [Keys and configuration](docs/reference.md): the complete tables
+- [Changelog](CHANGELOG.md) · [Issues](https://github.com/orapli/git-dashboard-tui/issues) · [Developer guide](CLAUDE.md) · [Documentation sources](docs/README.md)
 
-1. Press `A`, enter a work folder, select with `Space`, and register with `Enter`. Use `a` for one repository.
-2. On Home, `n` filters attention items. `Enter` opens details; select a Status file and press `Enter` for its diff.
-3. `O` opens the editor/lazygit/GitUI menu; `t` opens a shell. Use Home `W` to work in a specific worktree.
-4. `?` shows help for the current screen, `Esc` goes back, and `q` quits.
+This README describes v0.7.0. Changes that are not released yet are under
+[Unreleased](CHANGELOG.md#unreleased) in the changelog.
 
-Viewing status is observation-first. Explicit `pull`, `fetch`, `stash apply` and `stash drop`
-actions change repositories. `pull` may merge or rebase according to your Git configuration.
-Use your usual tools for staging, committing and pushing.
-
-## Learn more
-
-| Task | Guide |
-|---|---|
-| Start work and inspect changes | [Task walkthroughs](https://orapli.github.io/git-dashboard-tui/manual.html#tasks) |
-| Understand attention, unverified data, CI and caching | [Status and refresh](https://orapli.github.io/git-dashboard-tui/manual.html#freshness) |
-| Configure VS Code, Neovim and other editors | [Editor examples](https://orapli.github.io/git-dashboard-tui/manual.html#editor-examples) |
-| Resolve authentication, refresh and launch problems | [Troubleshooting](https://orapli.github.io/git-dashboard-tui/manual.html#troubleshooting) |
-| Look up keys and configuration files | [Reference](docs/reference.md) |
-
-## Development and resources
-
-[Developer guide](CLAUDE.md) · [Documentation generation and checks](docs/README.md) ·
-[Changelog](CHANGELOG.md) · [Security policy](SECURITY.md) ·
-[Issues](https://github.com/orapli/git-dashboard-tui/issues)
-
-The generated [OpenWiki](openwiki/index.md) is optional context. Source and tests are authoritative;
-check its [generation metadata](openwiki/.last-update.json) for freshness.
-
-## License
-
-[MIT](LICENSE)
+[MIT](LICENSE) licensed.
