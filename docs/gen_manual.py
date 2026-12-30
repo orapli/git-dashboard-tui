@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the English and Japanese manuals from one source.
+"""Generate the front page and the manual, in English and Japanese, from one source.
 
 Both languages come out of the same structure on purpose. The README pair in
 this repository has drifted twice — a keybinding corrected in one file and not
@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import html
+import re
 from pathlib import Path
 
+from front_page import INDEX_FILES, MANUAL_FILES, footer, head, header, render_index
 from manual_tasks import sections as task_sections
 
 EN, JA = 0, 1
@@ -687,157 +689,41 @@ SECTIONS = [
 # --- rendering -------------------------------------------------------------
 SECTIONS[3:3] = task_sections(t)
 
-CSS = """
-:root{
-  --bg:#ffffff; --page:#f7f8fb; --ink:#1b2430; --muted:#5a6779; --faint:#8b98a9;
-  --line:#e2e7ef; --accent:#5b6ee1; --accent-soft:#eef0fd; --accent-line:#c9d0f7;
-  --code-bg:#f2f4f9; --pre-bg:#1e1e2e; --pre-fg:#cdd6f4;
-  --green:#2f8a4f; --red:#c0453f; --yellow:#9a6b00; --blue:#3d63c9;
-  --shadow:0 6px 24px rgba(30,45,90,.07);
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;
-  --sans:-apple-system,BlinkMacSystemFont,'Hiragino Kaku Gothic ProN','Yu Gothic',
-         Meiryo,'Segoe UI',system-ui,sans-serif;
-}
-@media (prefers-color-scheme: dark){
-  :root{
-    --bg:#11131b; --page:#0d0f16; --ink:#dfe5ee; --muted:#95a1b3; --faint:#67748a;
-    --line:#232839; --accent:#8b9cf5; --accent-soft:#1b1f33; --accent-line:#2f3654;
-    --code-bg:#191d2a; --pre-bg:#181825; --pre-fg:#cdd6f4;
-    --green:#7fd39a; --red:#f0888a; --yellow:#e6c07b; --blue:#8ab0f0;
-    --shadow:0 6px 24px rgba(0,0,0,.4);
-  }
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--page);color:var(--ink);font-family:var(--sans);
-     line-height:1.75;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1120px;margin:0 auto;padding:0 24px 96px}
-header.top{background:var(--bg);border-bottom:1px solid var(--line);padding:40px 0 30px;
-           margin-bottom:34px}
-header.top .wrap{padding-bottom:0}
-h1{margin:0 0 6px;font-size:2rem;letter-spacing:-.02em}
-h1 .dim{color:var(--faint);font-weight:400}
-.tagline{margin:0;color:var(--muted);font-size:1.05rem}
-.langbar{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.langbar a{font-size:.85rem;padding:5px 12px;border:1px solid var(--line);border-radius:999px;
-           color:var(--muted);text-decoration:none;background:var(--bg)}
-.langbar a:hover{border-color:var(--accent-line);color:var(--accent)}
-.langbar a.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);
-              font-weight:600}
-nav.toc{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:16px 20px;
-        margin-bottom:38px;box-shadow:var(--shadow)}
-nav.toc ol{margin:0;padding-left:20px;columns:2;column-gap:34px}
-nav.toc li{margin:3px 0}
-nav.toc a{color:var(--muted);text-decoration:none}
-nav.toc a:hover{color:var(--accent)}
-section{background:var(--bg);border:1px solid var(--line);border-radius:14px;
-        padding:26px 30px 30px;margin-bottom:26px;box-shadow:var(--shadow)}
-h2{margin:0 0 14px;font-size:1.4rem;letter-spacing:-.01em;scroll-margin-top:20px}
-h2 a{color:var(--faint);text-decoration:none;font-weight:400;font-size:.8em;margin-left:8px;
-     opacity:0;transition:opacity .15s}
-h2:hover a{opacity:1}
-p{margin:0 0 14px}
-figure{margin:22px 0 8px}
-figure img{width:100%;height:auto;display:block;border-radius:10px;
-           border:1px solid var(--line);background:var(--pre-bg)}
-figcaption{margin-top:10px;color:var(--muted);font-size:.9rem;line-height:1.65}
-table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:.93rem}
-th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--faint);font-weight:600;font-size:.8rem;text-transform:uppercase;
-   letter-spacing:.04em}
-tbody tr:last-child td{border-bottom:none}
-td.k{white-space:nowrap;width:1%}
-td.term{width:26%;font-weight:600}
-th,td{overflow-wrap:anywhere}
-code,kbd{font-family:var(--mono);font-size:.88em}
-code{background:var(--code-bg);padding:1px 5px;border-radius:4px}
-kbd{background:var(--code-bg);border:1px solid var(--line);border-bottom-width:2px;
-    padding:1px 6px;border-radius:5px;white-space:nowrap}
-pre{background:var(--pre-bg);color:var(--pre-fg);padding:16px 18px;border-radius:10px;
-    overflow-x:auto;font-family:var(--mono);font-size:.88rem;line-height:1.6}
-pre code{background:none;padding:0}
-.aside{border-left:3px solid var(--accent-line);background:var(--accent-soft);
-       padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:.94rem}
-.aside.warn{border-left-color:var(--red);background:color-mix(in srgb,var(--red) 8%,transparent)}
-b.red{color:var(--red)} b.green{color:var(--green)}
-b.yellow{color:var(--yellow)} b.blue{color:var(--blue)}
-footer{color:var(--faint);font-size:.85rem;text-align:center;padding-top:10px}
-footer a{color:var(--muted)}
-@media (max-width:720px){
-  nav.toc ol{columns:1}
-  section{padding:20px 18px 24px}
-  .wrap{padding:0 14px 60px}
-}
-"""
-
 STRINGS = {
-    "title": t("git-dashboard-tui — User Manual", "git-dashboard-tui — ユーザーマニュアル"),
+    "title": t("git-dashboard-tui: user manual", "git-dashboard-tui: 利用マニュアル"),
     "tagline": t(
         "Find your next task across repositories, from one terminal.",
-        "散らばったリポジトリから、次に取りかかる場所が見える。"),
+        "散らばったリポジトリから、次の作業が見つかる。"),
     "desc": t(
         "Install, run and drive git-dashboard-tui: the dashboard, the repository tabs, "
         "the diff viewer, cross-repository search, settings and keybindings.",
         "git-dashboard-tui の導入と操作 — ダッシュボード、リポジトリ各タブ、差分ビューア、"
         "横断検索、設定、キー操作の解説。"),
+    "heading": t("User manual", "利用マニュアル"),
     "contents": t("Contents", "目次"),
-    "repo": t("Repository", "リポジトリ"),
-    "readme": t("README", "README"),
-    "changelog": t("Changelog", "変更履歴"),
-    "other_lang": t("日本語", "English"),
     "key": t("Key", "キー"),
     "action": t("Action", "動作"),
     "item": t("Item", "項目"),
     "meaning": t("Meaning", "意味"),
-    "generated": t(
-        "Screenshots are captured from the running program by "
-        "<code>docs/gen_shots.py</code> against the demo workspace built by "
-        "<code>docs/gen_demo.py</code>. They record the captured build, not a live view; timestamps and environment can change on regeneration.",
-        "スクリーンショットは <code>docs/gen_demo.py</code> が生成するデモ環境に対して "
-        "<code>docs/gen_shots.py</code> が実行中のプログラムから取得しています。"
-        "撮影したビルドの表示を記録したもので、ライブ表示ではありません。再生成時は取得時刻や環境によって変わる場合があります。"),
 }
+
+
+def plain(markup: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", markup))
 
 
 def render(lang: int) -> str:
     L = lang
     esc = html.escape
-    out: list[str] = []
-    other = "manual.ja.html" if L == EN else "manual.html"
-    lang_code = "en" if L == EN else "ja"
-
-    out.append(f'<!doctype html>\n<html lang="{lang_code}">\n<head>')
-    out.append('<meta charset="utf-8">')
-    out.append('<meta name="viewport" content="width=device-width, initial-scale=1">')
-    out.append(f"<title>{esc(STRINGS['title'][L])}</title>")
-    out.append(f'<meta name="description" content="{esc(STRINGS["desc"][L])}">')
-    out.append(f'<meta property="og:title" content="{esc(STRINGS["title"][L])}">')
-    out.append(f'<meta property="og:description" content="{esc(STRINGS["desc"][L])}">')
-    out.append('<meta property="og:type" content="website">')
-    out.append('<meta property="og:image" content="'
-               'https://orapli.github.io/git-dashboard-tui/img/home.svg">')
-    out.append(f"<style>{CSS}</style>")
-    out.append("</head>\n<body>")
-
-    out.append('<header class="top"><div class="wrap">')
-    out.append(f'<h1>git-dashboard-tui <span class="dim">— '
-               f'{esc(STRINGS["title"][L].split("— ")[1])}</span></h1>')
-    out.append(f'<p class="tagline">{STRINGS["tagline"][L]}</p>')
-    out.append('<div class="langbar">')
-    out.append(f'<a class="on" href="#">{"English" if L == EN else "日本語"}</a>')
-    out.append(f'<a href="{other}">{STRINGS["other_lang"][L]}</a>')
-    out.append('<a href="https://github.com/orapli/git-dashboard-tui">'
-               f'{esc(STRINGS["repo"][L])}</a>')
-    out.append('<a href="https://github.com/orapli/git-dashboard-tui/blob/main/'
-               f'{"README.md" if L == EN else "README.ja.md"}">{esc(STRINGS["readme"][L])}</a>')
-    out.append('<a href="https://github.com/orapli/git-dashboard-tui/blob/main/CHANGELOG.md">'
-               f'{esc(STRINGS["changelog"][L])}</a>')
-    out.append("</div></div></header>")
-
-    out.append('<div class="wrap">')
-    out.append(f'<nav class="toc"><strong>{esc(STRINGS["contents"][L])}</strong><ol>')
+    out = head(L, STRINGS["title"][L], STRINGS["desc"][L], MANUAL_FILES, "manual.css")
+    out += ['<div class="field">', *header(L, MANUAL_FILES), '<div class="title wrap">',
+            f'<h1>{esc(STRINGS["heading"][L])}</h1>',
+            f'<p class="lead">{STRINGS["tagline"][L]}</p>', "</div>", "</div>",
+            '<div class="body wrap">',
+            f'<nav class="toc"><strong>{esc(STRINGS["contents"][L])}</strong><ol>']
     for sid, title, _ in SECTIONS:
         out.append(f'<li><a href="#{sid}">{esc(title[L])}</a></li>')
-    out.append("</ol></nav>")
+    out += ["</ol></nav>", '<main id="main">']
 
     suffix = "" if L == EN else ".ja"
     for sid, title, blocks in SECTIONS:
@@ -857,13 +743,13 @@ def render(lang: int) -> str:
                 stem, cap = block[1], block[2]
                 out.append(
                     f'<figure><img src="img/{stem}{suffix}.svg" loading="lazy" '
-                    f'alt="{esc(cap[L][:120])}">'
+                    f'alt="{esc(plain(cap[L])[:120])}">'
                     f"<figcaption>{cap[L]}</figcaption></figure>"
                 )
             elif kind in ("keys", "cols"):
                 h1 = STRINGS["key" if kind == "keys" else "item"][L]
                 h2 = STRINGS["action" if kind == "keys" else "meaning"][L]
-                out.append(f"<table><thead><tr><th>{esc(h1)}</th>"
+                out.append(f'<div class="table-scroll"><table><thead><tr><th>{esc(h1)}</th>'
                            f"<th>{esc(h2)}</th></tr></thead><tbody>")
                 for name, desc in block[1]:
                     label = name[L] if isinstance(name, tuple) else name
@@ -871,101 +757,18 @@ def render(lang: int) -> str:
                     cell_class = "k" if kind == "keys" else "term"
                     out.append(f'<tr><td class="{cell_class}"><{tag}>{esc(label)}</{tag}></td>'
                                f"<td>{desc[L]}</td></tr>")
-                out.append("</tbody></table>")
+                out.append("</tbody></table></div>")
         out.append("</section>")
 
-    out.append(f'<footer><p>{STRINGS["generated"][L]}</p></footer>')
-    out.append("</div></body></html>")
+    out += ["</main>", "</div>", *footer(L)]
     return "\n".join(out)
 
 
-INDEX_CSS = """
-.hero{padding:56px 0 34px;text-align:center}
-.hero h1{font-size:2.6rem;margin-bottom:10px}
-.hero p.tagline{font-size:1.15rem;max-width:640px;margin:0 auto 26px}
-.cta{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:12px}
-.cta a{padding:10px 20px;border-radius:9px;text-decoration:none;font-weight:600;
-       border:1px solid var(--line);color:var(--ink);background:var(--bg)}
-.cta a.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.cta a:hover{border-color:var(--accent-line)}
-.shotwrap{margin:34px auto 0;max-width:1000px}
-.shotwrap img{width:100%;border-radius:12px;border:1px solid var(--line);box-shadow:var(--shadow)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:8px}
-.grid .card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:18px 20px;
-            box-shadow:var(--shadow)}
-.grid .card h3{margin:0 0 6px;font-size:1.03rem}
-.grid .card p{margin:0;color:var(--muted);font-size:.93rem}
-"""
+def pages() -> dict[str, str]:
+    """Every generated page, by file name."""
+    return {files[lang]: page(lang) for files, page in ((MANUAL_FILES, render), (INDEX_FILES, render_index))
+            for lang in (EN, JA)}
 
-INDEX = {
-    "points": [
-        (t("See every repository at once",
-           "全リポジトリを一度に把握"),
-         t("Branch, ahead/behind, uncommitted changes, open PRs and CI, for as many "
-           "checkouts as you have registered.",
-           "ブランチ、先行/遅れ、未コミット、オープン PR と CI を、"
-           "登録したチェックアウトの数だけ一覧できます。")),
-        (t("Read-only about your history",
-           "履歴には触らない"),
-         t("It fetches and pulls. It never stages, commits, branches, checks out or "
-           "pushes — so it is safe to leave open.",
-           "fetch と pull は行いますが、stage・commit・branch・checkout・push は行いません。"
-           "開きっぱなしにしても安全です。")),
-        (t("Careful with repositories you did not write",
-           "自分が書いていないリポジトリにも慎重"),
-         t("Config keys that can execute commands are neutralised on every git call, and "
-           "escape sequences are stripped from repository content before it reaches your "
-           "terminal.",
-           "コマンド実行につながる設定キーを毎回無効化し、"
-           "リポジトリの内容が端末に届く前にエスケープシーケンスを除去します。")),
-        (t("Bilingual, themed, mouse-aware",
-           "日英対応・テーマ・マウス操作"),
-         t("English and Japanese throughout, Catppuccin Mocha and Latte, and click to "
-           "sort, select and compare.",
-           "全体が日英対応。Catppuccin Mocha / Latte のテーマ、"
-           "クリックでの並び替え・選択・比較に対応。")),
-    ],
-}
-
-
-def render_index() -> str:
-    esc = html.escape
-    out = ['<!doctype html>', '<html lang="en">', "<head>",
-           '<meta charset="utf-8">',
-           '<meta name="viewport" content="width=device-width, initial-scale=1">',
-           "<title>git-dashboard-tui</title>",
-           f'<meta name="description" content="{esc(STRINGS["desc"][EN])}">',
-           '<meta property="og:title" content="git-dashboard-tui">',
-           f'<meta property="og:description" content="{esc(STRINGS["desc"][EN])}">',
-           '<meta property="og:image" content="'
-           'https://orapli.github.io/git-dashboard-tui/img/home.svg">',
-           f"<style>{CSS}{INDEX_CSS}</style>", "</head>", "<body>",
-           '<div class="wrap">', '<div class="hero">',
-           "<h1>git-dashboard-tui</h1>",
-           f'<p class="tagline">{STRINGS["tagline"][EN]}<br>'
-           f'<span style="color:var(--faint)">{STRINGS["tagline"][JA]}</span></p>',
-           '<div class="cta">',
-           '<a class="primary" href="manual.html">User Manual</a>',
-           '<a href="manual.ja.html">日本語マニュアル</a>',
-           '<a href="https://github.com/orapli/git-dashboard-tui">GitHub</a>',
-           "</div>",
-           '<div class="shotwrap"><img src="img/home.svg" '
-           'alt="The dashboard, listing five repositories with their branch, sync state, '
-           'uncommitted changes and last commit"></div>',
-           "</div>",
-           "<section><h2>Install</h2>",
-           "<pre><code>curl -fsSL https://raw.githubusercontent.com/orapli/"
-           "git-dashboard-tui/main/install.sh | sh</code></pre>",
-           '<p style="color:var(--muted);font-size:.93rem">Linux (x86_64, ARM64), macOS '
-           "(Apple Silicon, Intel) and Windows (x64). Verifies the published SHA-256 and "
-           "never uses sudo. The shell installer supports Linux/macOS; Windows uses the release ZIP.</p><p>This site documents v0.7.0; the installer downloads the latest release. / このサイトはv0.7.0、インストーラは最新リリースを対象とします。 <a href='manual.html#versions'>Version details</a> · <a href='manual.ja.html#versions'>バージョンの説明</a></p></section>",
-           "<section><h2>What it is</h2>", '<div class="grid">']
-    for title, body in INDEX["points"]:
-        out.append(f'<div class="card"><h3>{esc(title[EN])}</h3><p>{body[EN]}</p></div>')
-    out.append("</div></section>")
-    out.append(f'<footer><p>{STRINGS["generated"][EN]}</p></footer>')
-    out.append("</div></body></html>")
-    return "\n".join(out)
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -973,13 +776,10 @@ def main() -> int:
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for lang, name in ((EN, "manual.html"), (JA, "manual.ja.html")):
+    for name, text in pages().items():
         path = out / name
-        path.write_text(render(lang), encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
         print(f"  {path}  ({len(path.read_text(encoding='utf-8')) // 1024} KB)")
-    index = out / "index.html"
-    index.write_text(render_index(), encoding="utf-8")
-    print(f"  {index}  ({len(index.read_text(encoding='utf-8')) // 1024} KB)")
     return 0
 
 

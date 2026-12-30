@@ -41,7 +41,8 @@ class Page(HTMLParser):
                 self.links.append(attrs[attr])
         if tag == 'img':
             self.images.append(attrs.get('src', ''))
-            if not attrs.get('alt', '').strip():
+            decorative = attrs.get('alt') == '' and attrs.get('role') == 'presentation'
+            if not decorative and not attrs.get('alt', '').strip():
                 self.images.append('MISSING_ALT')
 
 
@@ -133,14 +134,13 @@ def check_pair(en: Path, ja: Path):
 
 
 def main() -> int:
-    for lang, name in ((gen_manual.EN, 'manual.html'), (gen_manual.JA, 'manual.ja.html')):
+    for name, expected in gen_manual.pages().items():
         p = ROOT / 'docs' / name
-        expected = gen_manual.render(lang)
         if not p.exists() or p.read_text(encoding='utf-8') != expected:
             error(p, 'out of date; run python3 docs/gen_manual.py')
-    index = ROOT / 'docs/index.html'
-    if not index.exists() or index.read_text(encoding='utf-8') != gen_manual.render_index():
-        error(index, 'out of date; run python3 docs/gen_manual.py')
+    front = [Page(gen_manual.render_index(lang)) for lang in (gen_manual.EN, gen_manual.JA)]
+    if any(list(map(normalize, getattr(front[0], x))) != list(map(normalize, getattr(front[1], x))) for x in ('ids', 'images')):
+        error(ROOT / 'docs/index.ja.html', 'front page id/image parity mismatch')
     ids = [sid for sid, _, _ in gen_manual.SECTIONS]
     if len(ids) != len(set(ids)):
         error(ROOT / 'docs/gen_manual.py', 'duplicate section ids')

@@ -24,6 +24,7 @@ CI (`.github/workflows/ci.yml`) runs `fmt --check` / `clippy -D warnings` / `tes
 | `README.md` / `README.ja.md` | Introduction, installation, quick start |
 | `docs/reference.md` / `docs/reference.ja.md` | Keyboard and configuration reference |
 | `docs/gen_manual.py` / `docs/manual_tasks.py` | Bilingual manual source |
+| `docs/front_page.py` / `docs/gen_readme.py` | Bilingual front page of the site; README picture taken from it |
 | `docs/README.md` | Generation, validation and publishing checklist |
 | `CLAUDE.md` (this file) | Developer/AI-facing: commands, structure, implementation rules |
 
