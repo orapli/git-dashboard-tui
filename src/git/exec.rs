@@ -250,6 +250,7 @@ pub fn run_with_timeout(
 pub const CANCELLED: &str = "cancelled";
 
 /// How long git gets to remove its lock files once told to stop.
+#[cfg(unix)]
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Stop `child` and everything it started. Killing only the child left the
