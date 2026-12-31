@@ -57,6 +57,14 @@ fn unwrap_config<T: Default>(
     }
 }
 
+/// The configuration as last read or written here, to tell this window's
+/// changes from another's when saving.
+struct SavedConfig {
+    repos: Vec<Repository>,
+    members: Vec<Member>,
+    prefs: config::Preferences,
+}
+
 pub struct App {
     pub repos: Vec<Repository>,
     /// Index in `repos` of the row added by `git-dashboard-tui PATH`, if the
@@ -80,6 +88,7 @@ pub struct App {
     members: Vec<Member>,
     prefs: config::Preferences,
     config_state: ConfigLoadState,
+    saved_config: SavedConfig,
     pub screen: Screen,
     pub home_filter: String,
     pub home_selected: usize,
@@ -255,6 +264,10 @@ pub struct App {
     diff_newest: Arc<AtomicU64>,
     job_tx: Sender<Job>,
     bulk_tx: Sender<Job>,
+    pull_tx: Sender<Job>,
+    fetch_tx: Sender<Job>,
+    /// Set to stop the pulls and fetches started with it.
+    sync_cancel: Arc<std::sync::atomic::AtomicBool>,
     home_tx: Sender<Job>,
     msg_rx: Receiver<Msg>,
     diff_seq: u64,
@@ -277,18 +290,28 @@ impl App {
         let (finder_tx, finder_rx) = mpsc::channel::<Job>();
         let (bulk_tx, bulk_rx) = mpsc::channel::<Job>();
         let (home_tx, home_rx) = mpsc::channel::<Job>();
+        let (pull_tx, pull_rx) = mpsc::channel::<Job>();
+        let (fetch_tx, fetch_rx) = mpsc::channel::<Job>();
         let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
         let home_gen = Arc::new(AtomicU64::new(0));
         // The interactive worker: single-threaded on purpose, so diffs, file
         // lists and repo loads keep their queue order and a diff opened now
         // is not queued behind a dashboard refresh.
         spawn_worker(job_rx, msg_tx.clone(), Arc::clone(&home_gen));
-        // Remote operations and cross-repo (one-git-call-per-repo)
-        // aggregations get their own worker: a 120 s `pull`, or a commit
-        // search that reaches an unresponsive SSH host, would otherwise
-        // block every diff and single-repo load queued behind it.
+        // Cross-repo (one-git-call-per-repo) aggregations get their own
+        // worker: a commit search that reaches an unresponsive SSH host would
+        // otherwise block every diff and single-repo load queued behind it.
         spawn_worker(bulk_rx, msg_tx.clone(), Arc::clone(&home_gen));
         spawn_worker(finder_rx, msg_tx.clone(), Arc::clone(&home_gen));
+        // Pulls change working trees and run one at a time. Fetches do not,
+        // and one remote that does not answer should not hold up the rest.
+        spawn_worker(pull_rx, msg_tx.clone(), Arc::clone(&home_gen));
+        spawn_home_pool(
+            fetch_rx,
+            msg_tx.clone(),
+            Arc::clone(&home_gen),
+            worker::FETCH_THREADS,
+        );
         // A refresh queues one `LoadHome` per repository, so Home gets a
         // small pool rather than a single worker — on 30 repositories the
         // serialised version took ~12 s to paint the dashboard.
@@ -313,7 +336,13 @@ impl App {
             &mut config_state.prefs_failed,
             &mut load_errors,
         );
+        let saved_config = SavedConfig {
+            repos: repos.clone(),
+            members: members.clone(),
+            prefs: prefs.clone(),
+        };
         let mut app = Self {
+            saved_config,
             repos,
             ephemeral_repo: None,
             members,
@@ -428,6 +457,9 @@ impl App {
             diff_newest: Arc::new(AtomicU64::new(0)),
             job_tx,
             bulk_tx,
+            pull_tx,
+            fetch_tx,
+            sync_cancel: Arc::default(),
             home_tx,
             msg_rx,
             diff_seq: 0,
@@ -1341,6 +1373,10 @@ impl App {
         }
         if key.code == KeyCode::Char('!') {
             self.open_op_details();
+            return;
+        }
+        if key.code == KeyCode::Char('X') {
+            self.cancel_syncs();
             return;
         }
         if key.code == KeyCode::Char('?') {
@@ -2496,6 +2532,10 @@ impl App {
         let finder_job = job.is_finder_worker();
         let tx = if finder_job {
             &self.finder_tx
+        } else if matches!(job, Job::Pull { .. }) {
+            &self.pull_tx
+        } else if matches!(job, Job::Fetch { .. }) {
+            &self.fetch_tx
         } else if job.is_secondary_worker() {
             &self.bulk_tx
         } else if job.is_home_worker() {
@@ -2561,21 +2601,26 @@ impl App {
     /// fell back to. Callers that must roll back their in-memory change on
     /// failure use the `try_` form; the rest report through `self.error`.
     ///
-    /// This is the only path from `self.repos` to disk (`save_repositories`
+    /// This is the only path from `self.repos` to disk (`update_repositories`
     /// has exactly one caller), which is why filtering the ephemeral row here
     /// is enough to keep it out of the user's configuration for good.
-    fn try_persist_repos(&self) -> Result<(), String> {
+    fn try_persist_repos(&mut self) -> Result<(), String> {
         if self.config_state.repos_failed {
             return Err(self.config_readonly_message("config.json"));
         }
-        config::save_repositories(&self.persistable_repos())
+        let repos = self.persistable_repos();
+        config::update_repositories(&self.saved_config.repos, &repos)?;
+        self.saved_config.repos = repos;
+        Ok(())
     }
 
-    fn try_persist_members(&self) -> Result<(), String> {
+    fn try_persist_members(&mut self) -> Result<(), String> {
         if self.config_state.members_failed {
             return Err(self.config_readonly_message("members.json"));
         }
-        config::save_members(&self.members)
+        config::update_members(&self.saved_config.members, &self.members)?;
+        self.saved_config.members.clone_from(&self.members);
+        Ok(())
     }
 
     fn persist_repos(&mut self) {
@@ -2595,8 +2640,9 @@ impl App {
             self.error = Some(self.config_readonly_message("prefs.json"));
             return;
         }
-        if let Err(e) = config::save_preferences(&self.prefs) {
-            self.error = Some(e);
+        match config::update_preferences(&self.saved_config.prefs, &self.prefs) {
+            Ok(()) => self.saved_config.prefs.clone_from(&self.prefs),
+            Err(e) => self.error = Some(e),
         }
     }
 
@@ -4423,23 +4469,12 @@ impl App {
                 self.clear_progress("analyzing_repo_data");
                 match *data {
                     Ok(snap) => {
-                        // Stay on the same commit when new ones arrive above
-                        // it — except at the top, which means "the newest".
-                        let commit = (self.repo_tab == RepoTab::Commits && self.list_selected > 0)
-                            .then(|| self.repo_data.as_ref()?.commits.get(self.list_selected))
-                            .flatten()
-                            .map(|c| c.hash.clone());
+                        let rows = self.remembered_rows();
                         if let Some(repo) = self.repos.get(index) {
                             save_tui_cache(&repo.path, &snap);
                         }
                         self.repo_data = Some(snap);
-                        let visible = self.visible_indices();
-                        self.list_selected = commit
-                            .and_then(|hash| {
-                                let commits = &self.repo_data.as_ref()?.commits;
-                                visible.iter().position(|&i| commits[i].hash == hash)
-                            })
-                            .unwrap_or_else(|| clamp_index(self.list_selected, visible.len()));
+                        self.restore_rows(rows);
                         if self.repo_tab == RepoTab::Commits {
                             self.request_commit_preview();
                         }
@@ -4620,12 +4655,19 @@ impl App {
                     return;
                 }
                 self.global_members_loading = false;
+                let selected = self
+                    .filtered_global_members()
+                    .get(self.global_member_selected)
+                    .map(|&i| self.global_members[i].canonical_name.clone());
                 self.global_members = stats.members;
                 self.global_repos = stats.repos;
-                self.global_member_selected = clamp_index(
-                    self.global_member_selected,
-                    self.filtered_global_members().len(),
-                );
+                let visible = self.filtered_global_members();
+                self.global_member_selected = visible
+                    .iter()
+                    .position(|&i| {
+                        Some(&self.global_members[i].canonical_name) == selected.as_ref()
+                    })
+                    .unwrap_or_else(|| clamp_index(self.global_member_selected, visible.len()));
                 self.global_member_repo_selected = 0;
                 self.status.clear();
             }

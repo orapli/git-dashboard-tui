@@ -335,6 +335,45 @@ impl App {
         self.after_list_move();
     }
 
+    /// What the selected row of each repository tab stands for, to find it
+    /// again in reloaded data. The top of Commits means "the newest" and is
+    /// left out.
+    pub(super) fn remembered_rows(&self) -> Vec<(RepoTab, String)> {
+        let Some(data) = self.repo_data.as_ref() else {
+            return Vec::new();
+        };
+        let current = self.selected_item_index().map(|row| (self.repo_tab, row));
+        self.tab_rows
+            .iter()
+            .map(|(&tab, &row)| (tab, row))
+            .filter(|(tab, _)| *tab != self.repo_tab)
+            .chain(current)
+            .filter(|&(tab, row)| tab != RepoTab::Commits || row > 0)
+            .filter_map(|(tab, row)| Some((tab, data.row_id(tab, row)?)))
+            .collect()
+    }
+
+    /// Select those rows again after a reload. One that is gone leaves the
+    /// selection at the same height.
+    pub(super) fn restore_rows(&mut self, rows: Vec<(RepoTab, String)>) {
+        let visible = self.visible_indices();
+        self.list_selected = clamp_index(self.list_selected, visible.len());
+        let Some(data) = self.repo_data.as_ref() else {
+            return;
+        };
+        for (tab, id) in rows {
+            let found = (0..)
+                .map_while(|row| data.row_id(tab, row))
+                .position(|other| other == id);
+            let Some(row) = found else { continue };
+            if tab != self.repo_tab {
+                self.tab_rows.insert(tab, row);
+            } else if let Some(position) = visible.iter().position(|&i| i == row) {
+                self.list_selected = position;
+            }
+        }
+    }
+
     /// Leave the diff. On Status the list follows the file last looked at,
     /// which `[` and `]` may have changed since it was opened.
     pub(super) fn leave_diff(&mut self) {

@@ -164,7 +164,7 @@ fn a_bulk_result_counts_and_keeps_every_failure() {
         app.busy.insert(i, Activity::Pull);
     }
     finish(&mut app, 0, false, "From host:x\nfatal: no route");
-    assert_eq!(app.status, "1/3 finished, 1 failed");
+    assert_eq!(app.status, "1/3 finished, 1 failed  (X to cancel)");
     finish(&mut app, 1, true, "ok");
     finish(&mut app, 2, true, "ok");
     assert_eq!(app.error.as_deref(), Some("2 succeeded, 1 failed: r0"));
@@ -298,4 +298,27 @@ fn the_buttons_can_be_clicked_and_nothing_else_answers() {
     press(&mut app, 'P');
     app.handle_mouse_click(action.x, action.y);
     assert_eq!(app.running_ops(), 2);
+}
+
+#[test]
+fn cancelled_operations_are_not_reported_as_failures() {
+    let mut app = app(3);
+    press(&mut app, 'X');
+    assert!(app.status.contains("No pull or fetch"), "{}", app.status);
+    for i in 0..3 {
+        app.busy.insert(i, Activity::Fetch);
+    }
+    let token = Arc::clone(&app.sync_cancel);
+    press(&mut app, 'X');
+    assert!(token.load(Ordering::Relaxed));
+    finish(&mut app, 0, true, "ok");
+    finish(&mut app, 1, false, crate::git::CANCELLED);
+    finish(&mut app, 2, false, crate::git::CANCELLED);
+    assert_eq!(app.status, "1 succeeded, 0 failed, 2 cancelled");
+    assert!(app.error.is_none());
+    assert_eq!(app.op_results[1].text, "Cancelled.");
+
+    // What is started next is not cancelled along with them.
+    app.start_sync(&[0], Activity::Fetch);
+    assert!(!app.sync_cancel.load(Ordering::Relaxed));
 }

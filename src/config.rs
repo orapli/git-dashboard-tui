@@ -169,6 +169,41 @@ pub fn load_repositories() -> Result<Vec<Repository>, String> {
     Ok(load_json(&get_config_dir().join("config.json"))?.unwrap_or_default())
 }
 
+/// Save `repos`, keeping what another window or the GUI changed in the file
+/// since `base` was loaded or saved here. See [`crate::merge`].
+pub(crate) fn update_repositories(base: &[Repository], repos: &[Repository]) -> Result<(), String> {
+    match load_json::<Vec<Repository>>(&get_config_dir().join("config.json"))? {
+        Some(disk) => save_repositories(&crate::merge::merge_records(base, repos, &disk, "path")?),
+        None => save_repositories(repos),
+    }
+}
+
+/// As [`update_repositories`], for the members.
+pub(crate) fn update_members(base: &[Member], members: &[Member]) -> Result<(), String> {
+    match load_json::<Vec<Member>>(&get_config_dir().join("members.json"))? {
+        Some(disk) => save_members(&crate::merge::merge_records(
+            base,
+            members,
+            &disk,
+            "canonical_name",
+        )?),
+        None => save_members(members),
+    }
+}
+
+/// As [`update_repositories`], for the preferences.
+pub(crate) fn update_preferences(base: &Preferences, prefs: &Preferences) -> Result<(), String> {
+    match load_json(&get_config_dir().join("prefs.json"))? {
+        Some(disk) => save_preferences(&crate::merge::merge_settings(
+            base,
+            prefs,
+            disk,
+            "custom_commands",
+        )?),
+        None => save_preferences(prefs),
+    }
+}
+
 pub fn save_repositories(repos: &[Repository]) -> Result<(), String> {
     let config_dir = get_config_dir();
     let path = config_dir.join("config.json");

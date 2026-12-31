@@ -44,6 +44,10 @@ const HOME_POOL_MIN: usize = 2;
 /// capped here well before that.
 const HOME_POOL_MAX: usize = 8;
 
+/// Fetches running at once. They wait on the network, and often on the same
+/// host, which may refuse many connections at a time.
+pub const FETCH_THREADS: usize = 4;
+
 /// Size of the Home pool for a machine reporting `parallelism` usable
 /// threads (`None` when `available_parallelism` failed).
 pub fn home_pool_size(parallelism: Option<usize>) -> usize {
@@ -440,10 +444,18 @@ fn run_job(job: Job, msg_tx: &Sender<Msg>, home_gen: &AtomicU64) -> Option<Msg> 
                 preselect,
             }
         }
-        Job::Pull { index, path, lang } => op_done(git::pull_repository(&path, lang), Some(index)),
-        Job::Fetch { index, path, lang } => {
-            op_done(git::fetch_repository(&path, lang), Some(index))
-        }
+        Job::Pull {
+            index,
+            path,
+            lang,
+            cancel,
+        } => op_done(git::pull_unless(&path, lang, &cancel), Some(index)),
+        Job::Fetch {
+            index,
+            path,
+            lang,
+            cancel,
+        } => op_done(git::fetch_unless(&path, lang, &cancel), Some(index)),
         Job::StashApply {
             path,
             stash_ref,

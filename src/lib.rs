@@ -8,6 +8,8 @@ pub mod config;
 pub mod git;
 pub mod handoff;
 pub mod i18n;
+mod merge;
+mod signals;
 pub mod syntax;
 pub mod ui;
 
@@ -64,6 +66,8 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
         orig_hook,
     ));
 
+    // Without the handlers a signal still ends the app, only untidily.
+    let _ = signals::install();
     let mut terminal = match init_terminal() {
         Ok(terminal) => terminal,
         Err(e) => {
@@ -78,6 +82,7 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
     let result = event_loop(&mut terminal, &mut app);
     leave_tui();
     ratatui::restore();
+    signals::finish();
     result?;
     Ok(())
 }
@@ -89,6 +94,7 @@ pub fn run_with_focus(focus: Option<PathBuf>) -> Result<(), Box<dyn std::error::
 /// *any* thread, so a contained worker panic still dropped the live UI out of
 /// raw mode and defeated [`terminal_panic_hook`].
 fn init_terminal() -> io::Result<ratatui::DefaultTerminal> {
+    signals::owns_terminal(true);
     terminal::enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     // On its own: legacy Windows consoles report it as unsupported.
@@ -142,7 +148,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
     let mut dirty = true;
     let mut last_draw = Instant::now();
     let mut last_input = Instant::now();
-    while !app.should_quit {
+    while !app.should_quit && !signals::requested() {
         dirty |= app.drain_messages();
         app.maybe_auto_refresh();
         dirty |= app.expire_status(Instant::now());
@@ -304,6 +310,7 @@ fn leave_tui() {
     let _ = execute!(out, DisableBracketedPaste);
     let _ = execute!(out, DisableFocusChange);
     let _ = out.flush();
+    signals::owns_terminal(false);
 }
 
 fn drain_pending_keys() {

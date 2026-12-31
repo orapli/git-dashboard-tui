@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list on screen.
 - Text fields have a cursor: arrow keys, `Home`/`End`, `Delete`, `Ctrl+W` and the like.
 - `↑`/`↓` move through the matches while a filter is being typed.
+- `X` cancels running and queued pulls and fetches. A pull already changing files finishes first.
 
 ### Changed
 
@@ -49,10 +50,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   last viewed. Clearing the Home filter keeps the selected repository.
 - Messages in the footer disappear after about six seconds. Errors stay.
 - Typing `/` or `~` into a new add-repository prompt replaces the `./` it opens with.
+- Up to four fetches run at once, so one remote that does not answer no longer holds up the rest.
+  Pulls still run one at a time.
 - `Ctrl+C` closes an open dialog or menu. The footer lists the keys of the open dialog.
 
 ### Fixed
 
+- Two windows, or the GUI and this app, no longer undo each other's registrations, members and
+  settings. The last one to save used to overwrite the whole file.
+- `kill`, or closing the terminal window, restores the terminal instead of leaving it in the full
+  screen with mouse reporting on.
+- A reload keeps the selected branch, file, tag, stash, person or worktree. The selection used to
+  stay on the line, which could then hold something else.
+- A pull that times out no longer goes on in the background.
 - The selection no longer keeps moving after a held key is released. Queued keys are handled
   together, and previews and diffs already moved past are not loaded.
 - Moving up in a long list moves the selection. The list used to scroll under a selection stuck to
