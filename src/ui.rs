@@ -3639,6 +3639,20 @@ fn help_global_section(app: &App) -> HelpSection {
                 ),
             ),
             help_row(
+                "X",
+                app.tt(
+                    "cancel the running pull / fetch",
+                    "実行中の pull / fetch を中止",
+                ),
+            ),
+            help_row(
+                "X",
+                app.tt(
+                    "cancel the running pull / fetch",
+                    "実行中の pull / fetch を中止",
+                ),
+            ),
+            help_row(
                 "/",
                 app.tt(
                     "filter current list; the labelled query and shown/total count stay visible",

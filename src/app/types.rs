@@ -243,6 +243,35 @@ pub struct RepoSnapshot {
     pub worktrees_err: Option<String>,
 }
 
+impl RepoSnapshot {
+    /// What identifies the entry at `row` of `tab` across reloads.
+    pub fn row_id(&self, tab: RepoTab, row: usize) -> Option<String> {
+        Some(match tab {
+            RepoTab::Status => self.working_files.get(row)?.path.clone(),
+            RepoTab::Commits => self.commits.get(row)?.hash.clone(),
+            RepoTab::Branches => {
+                let branch = self.branches.get(row)?;
+                format!("{} {}", branch.is_remote, branch.name)
+            }
+            RepoTab::Tags => self.tags.get(row)?.name.clone(),
+            RepoTab::Stash => {
+                let stash = self.stashes.get(row)?;
+                // Empty in older disk caches.
+                if stash.hash.is_empty() {
+                    stash.ref_name.clone()
+                } else {
+                    stash.hash.clone()
+                }
+            }
+            RepoTab::Contributors => {
+                let person = self.contributors.get(row)?;
+                format!("{} {}", person.name, person.email)
+            }
+            RepoTab::Worktrees => self.worktrees.get(row)?.path.clone(),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LogView {
     pub title: String,
@@ -476,11 +505,13 @@ pub enum Job {
         index: usize,
         path: PathBuf,
         lang: Language,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     Fetch {
         index: usize,
         path: PathBuf,
         lang: Language,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     StashApply {
         path: PathBuf,
@@ -524,20 +555,15 @@ pub enum Job {
 }
 
 impl Job {
-    /// Jobs that either talk to a remote (up to `GIT_NETWORK_TIMEOUT`) or run
-    /// one git invocation *per registered repository* (member/commit-search
-    /// aggregation). Both shapes can take far longer than a single-repo diff
-    /// or status load, so they run on their own worker — otherwise a slow
-    /// `pull`, or a cross-repo search that touches an unreachable SSH host,
+    /// Jobs that run one git invocation *per registered repository* (member/commit-search
+    /// aggregation). They can take far longer than a single-repo diff
+    /// or status load, so they run on their own worker — otherwise
+    /// a cross-repo search that touches an unreachable SSH host,
     /// would stall every diff/repo load queued behind it on the shared one.
     pub fn is_secondary_worker(&self) -> bool {
         matches!(
             self,
-            Job::LoadWorkspace { .. }
-                | Job::Pull { .. }
-                | Job::Fetch { .. }
-                | Job::SearchCommits { .. }
-                | Job::LoadGlobalMembers { .. }
+            Job::LoadWorkspace { .. } | Job::SearchCommits { .. } | Job::LoadGlobalMembers { .. }
         )
     }
 

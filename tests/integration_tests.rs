@@ -995,3 +995,45 @@ fn test_integration_conflicts_are_reported_as_conflicts() {
     let err = apply_stash(&work.path, "stash@{0}").unwrap_err();
     assert!(err.contains("CONFLICT"), "{err}");
 }
+
+/// A pull asks the remote first and touches files only if there is something
+/// new. Worktrees of one repository can be synced at the same time.
+#[test]
+fn test_integration_pull_updates_and_reports_nothing_new() {
+    use git_dashboard_tui::config::Language;
+    use git_dashboard_tui::git::{fetch_repository, pull_repository};
+    let origin = TempRepo::new("pull_origin");
+    origin.write_file("file.txt", "1\n");
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "one"]);
+
+    let work = TempRepo::new("pull_work");
+    work.git(&["remote", "add", "origin", origin.path.to_str().unwrap()]);
+    work.git(&["fetch", "origin"]);
+    work.git(&["reset", "--hard", "origin/main"]);
+    work.git(&["branch", "--set-upstream-to=origin/main"]);
+    let nothing_new = pull_repository(&work.path, Language::English).unwrap();
+
+    origin.write_file("file.txt", "2\n");
+    origin.git(&["commit", "-am", "two"]);
+    let updated = pull_repository(&work.path, Language::English).unwrap();
+    assert_ne!(updated, nothing_new);
+    let content = fs::read_to_string(work.path.join("file.txt")).unwrap();
+    assert_eq!(content, "2\n");
+
+    let linked = work.path.with_extension("linked");
+    work.git(&["worktree", "add", "-b", "side", linked.to_str().unwrap()]);
+    for round in 0..3 {
+        for n in 0..5 {
+            origin.git(&["branch", &format!("b{round}-{n}")]);
+        }
+        std::thread::scope(|s| {
+            let both = [&work.path, &linked]
+                .map(|path| s.spawn(move || fetch_repository(path, Language::English)));
+            for result in both {
+                result.join().unwrap().unwrap();
+            }
+        });
+    }
+    let _ = fs::remove_dir_all(&linked);
+}

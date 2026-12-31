@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn check_safe_ref(r: &str) -> Result<(), String> {
     if r.starts_with('-') {
@@ -239,8 +240,50 @@ fn drain_capped(mut r: impl std::io::Read, cap: usize) -> Vec<u8> {
 /// buffers are collected over a channel with a grace period and the threads are
 /// left detached to exit on their own.
 pub fn run_with_timeout(
+    cmd: Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    run_unless(cmd, timeout, &AtomicBool::new(false))
+}
+
+/// The error of a command that was stopped on request.
+pub const CANCELLED: &str = "cancelled";
+
+/// How long git gets to remove its lock files once told to stop.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Stop `child` and everything it started. Killing only the child left the
+/// `git fetch` of a timed-out pull running, free to finish at any later time.
+fn stop(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The child leads a process group of its own (see `run_unless`) and is
+        // not reaped until the end, so the id cannot have been reused.
+        let group = child.id() as libc::pid_t;
+        // SAFETY: `killpg` takes no pointers and only sends a signal.
+        unsafe { libc::killpg(group, libc::SIGTERM) };
+        std::thread::sleep(STOP_GRACE);
+        // SAFETY: as above.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// As [`run_with_timeout`], but also given up on once `cancel` is set.
+pub fn run_unless(
     mut cmd: Command,
     timeout: std::time::Duration,
+    cancel: &AtomicBool,
 ) -> Result<std::process::Output, String> {
     use std::process::Stdio;
     use std::sync::mpsc;
@@ -248,6 +291,8 @@ pub fn run_with_timeout(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("コマンドの起動に失敗しました: {e}"))?;
@@ -275,9 +320,12 @@ pub fn run_with_timeout(
             Ok(Some(status)) => break status,
             Ok(None) => {
                 let elapsed = start.elapsed();
+                if cancel.load(Ordering::Relaxed) {
+                    stop(&mut child);
+                    return Err(CANCELLED.to_string());
+                }
                 if elapsed > timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    stop(&mut child);
                     return Err(format!(
                         "コマンドが{}秒でタイムアウトしました（リモートまたはファイルシステムが応答していません）",
                         timeout.as_secs()

@@ -20,6 +20,7 @@ Covers v0.7.0 and the unreleased changes on main listed in the [changelog](../CH
 |---|---|
 | `q` / `Ctrl+C` | Quit. Asks first while a pull, fetch or stash operation is running. With a dialog or menu open, `Ctrl+C` closes it instead |
 | `!` | Show the full results of the last pull, fetch or stash operation |
+| `X` | Cancel the running and queued pulls and fetches. A pull that is already changing files finishes first |
 | **Paste** | Goes into the open text field, on one line. Ignored when no field is open |
 | `Esc` / `h` / `←` | Back to previous screen / Clear filter |
 | `?` | Toggle Help dialog (contextual return) |

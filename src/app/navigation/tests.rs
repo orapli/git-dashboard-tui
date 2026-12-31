@@ -199,3 +199,41 @@ fn a_message_expires_but_an_error_stays() {
     assert!(app.status.is_empty());
     assert_eq!(app.error.as_deref(), Some("broken"));
 }
+
+#[test]
+fn a_reload_keeps_the_selected_entry_on_every_tab() {
+    let branch = |name: &str| crate::git::BranchInfo {
+        name: name.into(),
+        ..crate::app::tools::tests::snapshot().branches[0].clone()
+    };
+    let mut app = app(&["r"]);
+    app.open_repo(0);
+    let mut data = crate::app::tools::tests::snapshot();
+    data.branches = vec![branch("main"), branch("m2"), branch("m3")];
+    data.working_files = vec![file("a"), file("b")];
+    app.repo_data = Some(data.clone());
+    app.switch_tab(RepoTab::Status);
+    app.move_list(1);
+    app.switch_tab(RepoTab::Branches);
+    app.move_list(1);
+
+    let load = |app: &mut App, data: &RepoSnapshot| {
+        app.apply_msg_for_test(Msg::RepoLoaded {
+            index: 0,
+            data: Box::new(Ok(data.clone())),
+        });
+    };
+    data.branches.insert(0, branch("aaa"));
+    data.working_files.insert(0, file("0"));
+    load(&mut app, &data);
+    assert_eq!(app.list_selected, 2);
+    // Also on the tab that is not open.
+    app.switch_tab(RepoTab::Status);
+    assert_eq!(app.list_selected, 2);
+    app.switch_tab(RepoTab::Branches);
+
+    // Gone: stay at the same height, within the list.
+    data.branches.truncate(2);
+    load(&mut app, &data);
+    assert_eq!(app.list_selected, 1);
+}

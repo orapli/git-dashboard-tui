@@ -40,6 +40,29 @@ fn test_run_with_timeout_kills_hung_process() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_stopped_command_takes_its_children_along() {
+    use std::sync::atomic::AtomicBool;
+    let mark = std::env::temp_dir().join(format!("gdt-orphan-{}", std::process::id()));
+    let _ = fs::remove_file(&mark);
+    let script = |mark: &Path| {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("(sleep 1; touch \"$0\") & wait")
+            .arg(mark);
+        cmd
+    };
+    let short = std::time::Duration::from_millis(200);
+    assert!(run_with_timeout(script(&mark), short).is_err());
+
+    let long = std::time::Duration::from_secs(10);
+    let cancelled = run_unless(script(&mark), long, &AtomicBool::new(true));
+    assert_eq!(cancelled.unwrap_err(), CANCELLED);
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    assert!(!mark.exists(), "a child outlived the command");
+}
+
+#[test]
 fn test_build_activity_30_days_daily_buckets() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
     let timestamps = vec![

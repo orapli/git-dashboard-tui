@@ -4,6 +4,8 @@
 use super::App;
 use super::types::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 /// Longest text accepted from one paste. Every field is a single line, and an
 /// accidental paste of a whole log must not freeze the prompt.
@@ -14,6 +16,7 @@ const MAX_PASTE_CHARS: usize = 4096;
 pub struct OpResult {
     pub name: String,
     pub ok: bool,
+    pub cancelled: bool,
     pub text: String,
 }
 
@@ -208,22 +211,60 @@ impl App {
         if self.running_ops() == 0 {
             self.op_results.clear();
         }
+        if self.sync_cancel.load(Ordering::Relaxed) {
+            self.sync_cancel = Arc::default();
+        }
         let verb = activity.label();
         self.post_status(match rows.as_slice() {
-            [one] => format!("{verb}: {}", self.repos[*one].name),
+            [one] => format!("{verb}: {}  {}", self.repos[*one].name, self.cancel_hint()),
             _ => self.tt(
-                &format!("{verb}: {} repositories", rows.len()),
-                &format!("{verb}: {} 件を実行中", rows.len()),
+                &format!(
+                    "{verb}: {} repositories  {}",
+                    rows.len(),
+                    self.cancel_hint()
+                ),
+                &format!("{verb}: {} 件を実行中  {}", rows.len(), self.cancel_hint()),
             ),
         });
         let lang = self.lang();
         for index in rows {
             let path = self.repos[index].path.clone();
             self.send_job(match activity {
-                Activity::Pull => Job::Pull { index, path, lang },
-                _ => Job::Fetch { index, path, lang },
+                Activity::Pull => Job::Pull {
+                    index,
+                    path,
+                    lang,
+                    cancel: Arc::clone(&self.sync_cancel),
+                },
+                _ => Job::Fetch {
+                    index,
+                    path,
+                    lang,
+                    cancel: Arc::clone(&self.sync_cancel),
+                },
             });
         }
+    }
+
+    fn cancel_hint(&self) -> String {
+        self.tt("(X to cancel)", "(X で中止)")
+    }
+
+    /// `X`: give up on the pulls and fetches that are queued or waiting for a
+    /// remote. A pull that is already changing files is left to finish.
+    pub(super) fn cancel_syncs(&mut self) {
+        if self.running_syncs() == 0 {
+            self.post_status(self.tt(
+                "No pull or fetch is running",
+                "実行中の pull / fetch はありません",
+            ));
+            return;
+        }
+        self.sync_cancel.store(true, Ordering::Relaxed);
+        self.post_status(self.tt(
+            "Cancelling. A pull already changing files will finish first",
+            "中止しています（ファイルの変更に入った pull は完了まで待ちます）",
+        ));
     }
 
     pub(super) fn ask_bulk_pull(&mut self) {
@@ -267,7 +308,10 @@ impl App {
             None => self.stash_running.take(),
         }
         .unwrap_or_default();
-        let text = if text.trim().is_empty() {
+        let cancelled = !ok && text == crate::git::CANCELLED;
+        let text = if cancelled {
+            self.tt("Cancelled.", "中止しました。")
+        } else if text.trim().is_empty() {
             if ok {
                 self.tt("Done.", "完了しました。")
             } else {
@@ -276,7 +320,12 @@ impl App {
         } else {
             text
         };
-        self.op_results.push(OpResult { name, ok, text });
+        self.op_results.push(OpResult {
+            name,
+            ok,
+            cancelled,
+            text,
+        });
 
         let running = self.running_ops();
         if running == 0 && matches!(self.confirm, Some(Confirm::Quit)) {
@@ -287,13 +336,14 @@ impl App {
         let failed: Vec<&str> = self
             .op_results
             .iter()
-            .filter(|r| !r.ok)
+            .filter(|r| !r.ok && !r.cancelled)
             .map(|r| r.name.as_str())
             .collect();
         let n_failed = failed.len();
+        let n_cancelled = self.op_results.iter().filter(|r| r.cancelled).count();
         if done + running == 1 {
             let result = self.op_results[0].clone();
-            if ok {
+            if ok || cancelled {
                 self.post_status(result.text);
             } else {
                 self.status.clear();
@@ -302,9 +352,27 @@ impl App {
         } else if running > 0 {
             let total = done + running;
             self.post_status(self.tt(
-                &format!("{done}/{total} finished, {n_failed} failed"),
-                &format!("{total} 件中 {done} 件完了（失敗 {n_failed} 件）"),
+                &format!(
+                    "{done}/{total} finished, {n_failed} failed  {}",
+                    self.cancel_hint()
+                ),
+                &format!(
+                    "{total} 件中 {done} 件完了（失敗 {n_failed} 件）  {}",
+                    self.cancel_hint()
+                ),
             ));
+        } else if n_cancelled > 0 {
+            let succeeded = done - n_failed - n_cancelled;
+            let message = self.tt(
+                &format!("{succeeded} succeeded, {n_failed} failed, {n_cancelled} cancelled"),
+                &format!("成功 {succeeded} 件、失敗 {n_failed} 件、中止 {n_cancelled} 件"),
+            );
+            if n_failed == 0 {
+                self.post_status(message);
+            } else {
+                self.status.clear();
+                self.error = Some(message);
+            }
         } else if n_failed == 0 {
             self.post_status(self.tt(
                 &format!("All {done} succeeded"),

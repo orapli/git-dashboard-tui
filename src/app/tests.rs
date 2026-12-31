@@ -454,19 +454,22 @@ fn jobs_route_to_the_worker_lane_that_owns_them() {
     // — all four must stay off the shared worker or a single unreachable
     // repo blocks every diff/status load queued behind it.
     let path = PathBuf::from("/tmp/r");
+    // On lanes of their own, where a search cannot delay them.
     assert!(
-        Job::Pull {
+        !Job::Pull {
             index: 0,
             path: path.clone(),
             lang: crate::config::Language::English,
+            cancel: Default::default(),
         }
         .is_secondary_worker()
     );
     assert!(
-        Job::Fetch {
+        !Job::Fetch {
             index: 0,
             path: path.clone(),
             lang: crate::config::Language::English,
+            cancel: Default::default(),
         }
         .is_secondary_worker()
     );
@@ -3142,4 +3145,57 @@ fn ctrl_c_quits_from_help_as_documented() {
     app.screen = Screen::Help;
     app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(app.should_quit);
+}
+
+#[test]
+fn a_second_window_does_not_undo_the_first() {
+    let here = |name: &str| repo(name, &format!("/nonexistent/{name}"));
+    let names = |repos: &[Repository]| repos.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    let command = |label: &str| config::CustomCommand {
+        label: label.into(),
+        ..Default::default()
+    };
+    let dir = std::env::temp_dir().join(format!("gdt-merge-{}", std::process::id()));
+    let _config = config::OwnConfigDir::new(dir.clone());
+    config::save_repositories(&[here("a"), here("b")]).unwrap();
+    config::save_preferences(&Default::default()).unwrap();
+    let (mut one, mut two) = (App::new(), App::new());
+
+    one.repos.push(here("added"));
+    one.persist_repos();
+    two.repos[0].name = "alias".into();
+    two.persist_repos();
+    // And once more: the entry this window never showed is still kept.
+    two.repos[1].name = "beta".into();
+    two.persist_repos();
+    let saved = config::load_repositories().unwrap();
+    assert_eq!(names(&saved), ["alias", "beta", "added"]);
+
+    one.prefs.auto_refresh_secs = 60;
+    one.prefs.custom_commands.push(command("one"));
+    one.persist_prefs();
+    two.prefs.editor_command = "vim".into();
+    two.prefs.custom_commands.push(command("two"));
+    two.persist_prefs();
+    let saved = config::load_preferences().unwrap();
+    assert_eq!(saved.auto_refresh_secs, 60);
+    assert_eq!(saved.editor_command, "vim");
+    assert_eq!(saved.custom_commands, [command("two"), command("one")]);
+
+    // The GUI writes the file without the fields it does not know.
+    std::fs::write(dir.join("prefs.json"), r#"{"theme":"latte"}"#).unwrap();
+    two.prefs.diff_show_blame = true;
+    two.persist_prefs();
+    let saved = config::load_preferences().unwrap();
+    assert_eq!(saved.theme, "latte");
+    assert_eq!(saved.editor_command, "vim");
+
+    // A file that cannot be read is not replaced.
+    std::fs::write(dir.join("config.json"), "{ half").unwrap();
+    two.repos[0].name = "x".into();
+    two.persist_repos();
+    assert!(two.error.is_some());
+    let left = std::fs::read_to_string(dir.join("config.json")).unwrap();
+    assert_eq!(left, "{ half");
+    let _ = std::fs::remove_dir_all(dir);
 }

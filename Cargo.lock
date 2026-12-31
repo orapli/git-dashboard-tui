@@ -321,12 +321,14 @@ dependencies = [
  "chrono",
  "crossterm",
  "directories",
+ "libc",
  "ratatui",
  "regex",
  "rust-i18n",
  "serde",
  "serde_json",
  "shell-words",
+ "signal-hook",
  "unicode-width 0.2.0",
 ]
 
